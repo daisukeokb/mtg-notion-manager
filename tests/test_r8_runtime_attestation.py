@@ -1,0 +1,683 @@
+"""Phase 3H-R8a: manifest schema 3 (scripts/runtime_attestation.py) on synthetic trees only.
+
+No interpreter of a fixture is ever started; the "binaries" are synthetic Mach-O headers."""
+
+from __future__ import annotations
+
+import ast
+import datetime
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import struct
+import sys
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = REPO_ROOT / "scripts" / "runtime_attestation.py"
+
+
+def _load() -> Any:
+    spec = importlib.util.spec_from_file_location("runtime_attestation", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ra = _load()
+cr = ra.cr
+SECRET = "synthetic-secret-value-r8a-0123456789"
+SYSTEM = "/usr/lib/libSystem.B.dylib"
+
+
+def macho(dylibs: tuple[str, ...] = (SYSTEM,), rpaths: tuple[str, ...] = (),
+          tail: bytes = b"") -> bytes:
+    """A minimal 64-bit little-endian Mach-O header with LC_LOAD_DYLIB / LC_RPATH commands."""
+    commands = b""
+    entries = [(0xC, d) for d in dylibs] + [(0x8000001C, r) for r in rpaths]
+    for command, name in entries:
+        text = name.encode() + b"\x00"
+        fixed = 24 if command == 0xC else 12
+        size = (fixed + len(text) + 7) // 8 * 8
+        head = struct.pack("<IIIIII", command, size, 24, 2, 0x10000, 0x10000) if command == 0xC \
+            else struct.pack("<III", command, size, 12)
+        commands += (head + text).ljust(size, b"\x00")
+    header = struct.pack("<IiiIIIII", 0xFEEDFACF, 0x0100000C, 0, 6, len(entries),
+                         len(commands), 0, 0)
+    return header + commands + tail
+
+
+WHEEL_FILES = {
+    "mtg_notion_manager/__init__.py": b"",
+    "mtg_notion_manager/config.py": b"VALUE = 1\n",
+    "mtg_notion_manager/cli.py": b"def main():\n    return 0\n",
+    "mtg_notion_manager-0.1.0.dist-info/METADATA": b"Metadata-Version: 2.4\n"
+                                                  b"Name: mtg-notion-manager\nVersion: 0.1.0\n",
+    "mtg_notion_manager-0.1.0.dist-info/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\n",
+    "mtg_notion_manager-0.1.0.dist-info/RECORD": b"",
+}
+LOCK_TEXT = ("# synthetic lock\n"
+             "httpx==0.28.1 \\\n    --hash=sha256:" + "a" * 64 + "\n"
+             "idna==3.20 \\\n    --hash=sha256:" + "b" * 64 + " \\\n"
+             "    --hash=sha256:" + "c" * 64 + "\n")
+COMMIT = "1" * 40
+
+
+def make_wheel(files: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def listing_for(files: dict[str, bytes]) -> str:
+    return "".join(f"100644 blob {ra.git_blob_id(data)}\tsrc/{name}\n"
+                   for name, data in sorted(files.items())
+                   if name.startswith("mtg_notion_manager/"))
+
+
+class World:
+    """A runtime, a production venv installed from a synthetic wheel, a lock, a source listing
+    and a gate report, all under tmp_path (outside synced folders and the repository)."""
+
+    def __init__(self, tmp: Path) -> None:
+        self.tmp = Path(os.path.realpath(tmp))
+        self.runtime = self.tmp / "runtimes" / "python"
+        self.venv = self.tmp / "venvs" / "prod"
+        self.site = self.venv / "lib/python3.14/site-packages"
+        self.wheel = self.tmp / "dist" / "mtg_notion_manager-0.1.0-py3-none-any.whl"
+        self.listing = self.tmp / "listing.txt"
+        self.lock = self.tmp / "prod-lock.txt"
+        self.report = self.tmp / "gate-report.json"
+        self.manifest_path = self.tmp / "manifest.json"
+        self.environ = {"HOME": str(self.tmp), "PATH": "/usr/bin:/bin"}
+        self.wheel_files = dict(WHEEL_FILES)
+
+    def write(self, path: Path, data: bytes) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def build(self, finished_ago: float = 60) -> World:
+        binary = macho(tail=b"interpreter")
+        self.write(self.runtime / "bin/python3.14", binary)
+        self.write(self.runtime / "lib/python3.14/os.py", b"# os\n")
+        self.write(self.runtime / "lib/python3.14/encodings/__init__.py", b"# enc\n")
+        self.write(self.runtime / "lib/python3.14/lib-dynload/_ssl.cpython-314-darwin.so",
+                   macho((SYSTEM, "@loader_path/../../libssl.3.dylib")))
+        self.write(self.runtime / "lib/libssl.3.dylib", macho())
+        self.write(self.venv / "bin/python3.14", binary)
+        bin_dir = self.runtime / "bin"
+        self.write(self.venv / "pyvenv.cfg", (
+            f"home = {bin_dir}\ninclude-system-site-packages = false\nversion = 3.14.10\n"
+            f"executable = {bin_dir}/python3.14\ncommand = {bin_dir}/python3.14 -m venv "
+            f"{self.venv}\n").encode())
+        for name, version in (("httpx", "0.28.1"), ("idna", "3.20"), ("pip", "26.0.1")):
+            self.write(self.site / f"{name}-{version}.dist-info/METADATA",
+                       f"Name: {name}\nVersion: {version}\n".encode())
+            self.write(self.site / f"{name}/__init__.py", b"")
+        self.write(self.wheel, make_wheel(self.wheel_files))
+        for name, data in self.wheel_files.items():
+            if not name.endswith("/RECORD"):
+                self.write(self.site / name, data)
+        info = self.site / "mtg_notion_manager-0.1.0.dist-info"
+        self.write(info / "RECORD", b"synthetic\n")
+        self.write(info / "INSTALLER", b"pip\n")
+        self.write(info / "direct_url.json", json.dumps(
+            {"archive_info": {}, "url": f"file://{self.wheel}"}).encode())
+        self.write(self.listing, listing_for(self.wheel_files).encode())
+        self.write(self.lock, LOCK_TEXT.encode())
+        self.write_report(finished_ago)
+        return self
+
+    def write_report(self, finished_ago: float = 60, **changes: Any) -> None:
+        finished = datetime.datetime.now(datetime.timezone.utc) - \
+            datetime.timedelta(seconds=finished_ago)
+        report = {"metadata": {"archive": {"sha256": cr.VERIFIED_ARCHIVE_SHA256},
+                               "script_sha256": hashlib.sha256(
+                                   (REPO_ROOT / "scripts/verify_cutover_gate.py").read_bytes()
+                               ).hexdigest(),
+                               "finished_at": finished.strftime("%Y-%m-%dT%H:%M:%S.%fZ")},
+                  "gates": [{"gate": g, "name": g, "status": "PASS"} for g in ra.GATE_IDS],
+                  "rollback_readiness": {"status": "PASS"}}
+        for key, value in changes.items():
+            report[key] = value
+        if self.report.exists():
+            self.report.unlink()
+        self.write(self.report, json.dumps(report).encode())
+
+    def generate(self) -> dict[str, Any]:
+        return ra.generate(self.runtime, self.venv, self.wheel, COMMIT, self.listing,
+                           self.report, lock=self.lock)
+
+    def approve(self) -> str:
+        return ra.write_manifest(self.manifest_path, self.generate())
+
+    def verify(self, digest: str | None, python: str | None = None,
+               environ: dict[str, str] | None = None) -> Any:
+        return ra.verify(self.manifest_path, digest, python or str(self.venv / "bin/python3.14"),
+                         environ or self.environ, lock=self.lock)
+
+
+@pytest.fixture(autouse=True)
+def _verifier_outside_synced_folders(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # The checkout running the tests may itself be in a synced folder; the location rule is
+    # tested separately below.
+    monkeypatch.setattr(ra, "VERIFIER_DIR", tmp_path)
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path).build()
+
+
+def status(result: Any, name: str) -> str:
+    return {c.name: c.status for c in result.checks}.get(name, "MISSING")
+
+
+def detail(result: Any) -> str:
+    return " ".join(c.detail for c in result.checks)
+
+
+# --- the happy path and the separation of generation and approval -------------------------
+
+
+def test_generated_and_approved_manifest_passes(world: World) -> None:
+    digest = world.approve()
+    result = world.verify(digest)
+    assert result.status == "PASS", result.as_dict()
+    assert [c.name for c in result.checks] == [
+        "manifest_integrity", "manifest_schema", "verifier", "provenance", "interpreter_path",
+        "interpreter_integrity", "tree_inventory", "runtime_version", "location", "build",
+        "installs", "native", "pth_files", "startup_hooks", "environment", "toctou"]
+
+
+def test_a_generated_manifest_without_a_recorded_hash_is_unverified(world: World) -> None:
+    world.approve()
+    result = world.verify(None)
+    assert result.status == "UNVERIFIED"
+    assert status(result, "manifest_integrity") == "UNVERIFIED"
+
+
+def test_manifest_is_written_once_owner_only(world: World) -> None:
+    digest = world.approve()
+    assert hashlib.sha256(world.manifest_path.read_bytes()).hexdigest() == digest
+    assert world.manifest_path.stat().st_mode & 0o777 == 0o600
+    with pytest.raises(FileExistsError):
+        ra.write_manifest(world.manifest_path, world.generate())
+
+
+def test_cli_generate_does_not_approve(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    code = ra.main(["generate", "--runtime", str(world.runtime), "--venv", str(world.venv),
+                    "--wheel", str(world.wheel), "--source-listing", str(world.listing),
+                    "--gate-report", str(world.report), "--out", str(world.manifest_path),
+                    "--source-commit", COMMIT, "--lock", str(world.lock)],
+                   environ=world.environ)
+    out = json.loads(capsys.readouterr().out)
+    assert code == 2 and out["status"] == "GENERATED_NOT_APPROVED"
+    assert out["manifest_sha256"] == hashlib.sha256(world.manifest_path.read_bytes()).hexdigest()
+
+
+def test_manifest_binds_every_required_element(world: World) -> None:
+    manifest = world.generate()
+    build = manifest["build"]
+    assert build["source_commit"] == COMMIT
+    assert build["wheel_sha256"] == hashlib.sha256(world.wheel.read_bytes()).hexdigest()
+    assert build["lock_sha256"] == hashlib.sha256(world.lock.read_bytes()).hexdigest()
+    assert build["source_listing_sha256"] == hashlib.sha256(world.listing.read_bytes()).hexdigest()
+    assert manifest["provenance"]["archive_sha256"] == cr.VERIFIED_ARCHIVE_SHA256
+    assert manifest["provenance"]["gate_report_sha256"] == \
+        hashlib.sha256(world.report.read_bytes()).hexdigest()
+    assert set(manifest["trees"]) == {"runtime", "venv"}
+    assert manifest["verifier"] == ra.verifier_hashes()
+    assert build["distributions"] == {"httpx": "0.28.1", "idna": "3.20", "pip": "26.0.1",
+                                      "mtg-notion-manager": "0.1.0"}
+
+
+# --- manifest mismatch, schema, verifier ----------------------------------------------------
+
+
+def test_manifest_mismatch_fails(world: World) -> None:
+    world.approve()
+    assert world.verify("0" * 64).status == "FAIL"
+
+
+def test_edited_manifest_fails_against_the_recorded_hash(world: World) -> None:
+    digest = world.approve()
+    data = json.loads(world.manifest_path.read_text())
+    data["build"]["wheel_sha256"] = "f" * 64
+    world.manifest_path.unlink()
+    world.manifest_path.write_text(json.dumps(data))
+    assert status(world.verify(digest), "manifest_integrity") == "FAIL"
+
+
+@pytest.mark.parametrize("key, value", [
+    ("venv", "/tmp/../tmp/x"), ("venv", "relative/x"), ("schema", "mtg-notion-manager/2"),
+    ("extra", 1)])
+def test_manifest_schema_is_strict(world: World, key: str, value: Any) -> None:
+    data = world.generate()
+    data[key] = value
+    with pytest.raises(cr.Rejected):
+        ra.validate_manifest(data)
+
+
+def test_verifier_changed_since_generation_fails(world: World,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    digest = world.approve()
+    monkeypatch.setattr(ra, "verifier_hashes", lambda: {
+        "cutover_readiness_sha256": "0" * 64, "runtime_attestation_sha256": "0" * 64})
+    assert status(world.verify(digest), "verifier") == "FAIL"
+
+
+def test_verifier_in_a_synced_folder_fails(world: World, monkeypatch: pytest.MonkeyPatch,
+                                           tmp_path: Path) -> None:
+    digest = world.approve()
+    monkeypatch.setattr(ra, "VERIFIER_DIR", tmp_path / "Library/CloudStorage/Drive/scripts")
+    result = world.verify(digest)
+    assert status(result, "verifier") == "FAIL" and "synced" in detail(result)
+
+
+# --- provenance --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("change, expected", [
+    ({"gates": [{"gate": g, "status": "PASS"} for g in ra.GATE_IDS[:-1]]}, "FAIL"),
+    ({"gates": [{"gate": g, "status": "FAIL" if g == "4" else "PASS"} for g in ra.GATE_IDS]},
+     "FAIL"),
+    ({"rollback_readiness": {"status": "BLOCKED"}}, "FAIL"),
+    ({"metadata": {"archive": {"sha256": "0" * 64}, "script_sha256": "x",
+                   "finished_at": "2026-01-01T00:00:00.000000Z"}}, "FAIL"),
+])
+def test_incomplete_gate_runs_fail_generation(world: World, change: dict[str, Any],
+                                              expected: str) -> None:
+    world.write_report(**change)
+    with pytest.raises(cr.Rejected, match="provenance"):
+        world.generate()
+
+
+@pytest.mark.parametrize("ago", [ra.MAX_GATE_AGE_SECONDS + 120, -600])
+def test_stale_or_future_gate_run_fails(world: World, ago: float) -> None:
+    world.write_report(finished_ago=ago)
+    with pytest.raises(cr.Rejected, match="gate run"):
+        world.generate()
+
+
+def test_gate_report_from_another_script_fails(world: World) -> None:
+    report = json.loads(world.report.read_text())
+    report["metadata"]["script_sha256"] = "0" * 64
+    world.write_report(metadata=report["metadata"])
+    with pytest.raises(cr.Rejected, match="another gate script"):
+        world.generate()
+
+
+def test_gate_report_changed_after_generation_fails(world: World) -> None:
+    digest = world.approve()
+    world.write_report(finished_ago=30)
+    assert status(world.verify(digest), "provenance") == "FAIL"
+
+
+def test_missing_provenance_is_unverified() -> None:
+    check = ra.check_gate_report({"archive_sha256": None, "gate_report": None,
+                                  "gate_report_sha256": None}, "2026-01-01T00:00:00.000000Z")
+    assert check.status == "UNVERIFIED"
+
+
+def test_gate_ids_equal_the_gate_script() -> None:
+    gate = importlib.util.spec_from_file_location("gate_ids_probe",
+                                                  REPO_ROOT / "scripts/verify_cutover_gate.py")
+    source = (REPO_ROOT / "scripts/verify_cutover_gate.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    ids = [node.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
+           and any(isinstance(t, ast.Name) and t.id == "GATE_IDS" for t in node.targets)]
+    assert gate is not None and len(ids) == 1
+    assert tuple(ast.literal_eval(ids[0])) == ra.GATE_IDS
+
+
+# --- wheel, source commit, lock --------------------------------------------------------------
+
+
+def test_wheel_that_differs_from_the_source_commit_fails(world: World) -> None:
+    files = dict(world.wheel_files)
+    world.listing.write_text(listing_for({**files, "mtg_notion_manager/cli.py": b"other\n"}))
+    with pytest.raises(cr.Rejected, match="differ from the source commit"):
+        world.generate()
+
+
+def test_wheel_with_an_unlisted_file_fails(world: World) -> None:
+    listing = listing_for({k: v for k, v in world.wheel_files.items()
+                           if not k.endswith("cli.py")})
+    world.listing.write_text(listing)
+    with pytest.raises(cr.Rejected, match="not in the source listing"):
+        world.generate()
+
+
+def test_listed_source_missing_from_the_wheel_fails(world: World) -> None:
+    world.listing.write_text(listing_for({**world.wheel_files,
+                                          "mtg_notion_manager/extra.py": b"x\n"}))
+    with pytest.raises(cr.Rejected, match="not in the wheel"):
+        world.generate()
+
+
+@pytest.mark.parametrize("line", [
+    "120000 blob " + "a" * 40 + "\tsrc/mtg_notion_manager/link",
+    "160000 commit " + "a" * 40 + "\tsrc/mtg_notion_manager/sub",
+    "100644 blob " + "a" * 40 + "\tsrc/other/x.py",
+    "100644 blob " + "a" * 40 + "\tsrc/mtg_notion_manager/../../x.py",
+])
+def test_source_listing_is_strict(line: str) -> None:
+    with pytest.raises(cr.Rejected):
+        ra.parse_source_listing(line + "\n")
+
+
+def test_git_blob_id_is_gits() -> None:
+    # `printf 'hello\n' | git hash-object --stdin`
+    assert ra.git_blob_id(b"hello\n") == "ce013625030ba8dba906f756967f9e9ca394464a"
+
+
+@pytest.mark.parametrize("files", [
+    {"../evil.py": b"x"}, {"/abs.py": b"x"}, {"a\\b.py": b"x"},
+])
+def test_unsafe_wheel_members_are_refused(files: dict[str, bytes]) -> None:
+    with pytest.raises(cr.Rejected):
+        ra.read_wheel(make_wheel(files))
+
+
+def test_duplicate_wheel_members_are_refused() -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("mtg_notion_manager/a.py", b"1")
+        archive.writestr("MTG_NOTION_MANAGER/A.py", b"2")
+    with pytest.raises(cr.Rejected, match="duplicate"):
+        ra.read_wheel(buffer.getvalue())
+
+
+def test_symlink_wheel_member_is_refused() -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        info = zipfile.ZipInfo("mtg_notion_manager/link.py")
+        info.external_attr = (0o120777 << 16)
+        archive.writestr(info, b"/etc/passwd")
+    with pytest.raises(cr.Rejected, match="symlink"):
+        ra.read_wheel(buffer.getvalue())
+
+
+def test_installed_file_that_differs_from_the_wheel_fails_generation(world: World) -> None:
+    (world.site / "mtg_notion_manager/config.py").write_bytes(b"VALUE = 2\n")
+    with pytest.raises(cr.Rejected, match="differs from the wheel"):
+        world.generate()
+
+
+def test_project_file_not_from_the_wheel_fails_generation(world: World) -> None:
+    world.write(world.site / "mtg_notion_manager/injected.py", b"x\n")
+    with pytest.raises(cr.Rejected, match="not from the wheel"):
+        world.generate()
+
+
+def test_dependency_lock_changed_after_generation_fails(world: World) -> None:
+    digest = world.approve()
+    world.lock.write_text(LOCK_TEXT.replace("3.20", "3.21"))
+    result = world.verify(digest)
+    assert status(result, "build") == "FAIL" and "lock" in detail(result)
+
+
+def test_distribution_not_in_the_lock_fails_generation(world: World) -> None:
+    world.write(world.site / "requests-2.0.0.dist-info/METADATA", b"Name: requests\n")
+    with pytest.raises(cr.Rejected, match="differ from the lock"):
+        world.generate()
+
+
+def test_missing_locked_distribution_fails_generation(world: World) -> None:
+    for path in sorted((world.site / "idna-3.20.dist-info").iterdir()):
+        path.unlink()
+    (world.site / "idna-3.20.dist-info").rmdir()
+    with pytest.raises(cr.Rejected, match="differ from the lock"):
+        world.generate()
+
+
+@pytest.mark.parametrize("text", [
+    "httpx==1 \\\n",  # no hash
+    "httpx==1 \\\n    --hash=sha256:" + "a" * 64
+    + "\nhttpx==2 \\\n    --hash=sha256:" + "a" * 64 + "\n",
+    "httpx>=1\n",
+    "",
+])
+def test_lock_parser_is_strict(text: str) -> None:
+    with pytest.raises(cr.Rejected):
+        ra.parse_lock(text)
+
+
+# --- .pth, editable installs, compiled caches, startup hooks -------------------------------
+
+
+@pytest.mark.parametrize("name, data, match", [
+    ("evil.pth", b"/tmp\n", ".pth"),
+    ("_editable_impl_mtg_notion_manager.pth", b"/src\n", ".pth"),
+    ("__editable___mtg_finder.py", b"x\n", "editable"),
+    ("mtg_notion_manager/__pycache__/config.cpython-314.pyc", b"x", "compiled cache"),
+    ("sitecustomize.py", b"import os\n", "startup hook"),
+    ("usercustomize/__init__.py", b"x\n", "startup hook"),
+    ("SiteCustomize.py", b"x\n", "startup hook"),
+])
+def test_startup_code_in_the_venv_fails_generation(world: World, name: str, data: bytes,
+                                                   match: str) -> None:
+    world.write(world.site / name, data)
+    with pytest.raises(cr.Rejected, match=match):
+        world.generate()
+
+
+def test_pth_added_after_approval_fails(world: World) -> None:
+    digest = world.approve()
+    world.write(world.site / "zz.pth", b"/tmp\n")
+    assert status(world.verify(digest), "tree_inventory") == "FAIL"
+
+
+def test_editable_direct_url_fails_generation(world: World) -> None:
+    info = world.site / "mtg_notion_manager-0.1.0.dist-info/direct_url.json"
+    info.write_text(json.dumps({"dir_info": {"editable": True}, "url": "file:///src"}))
+    with pytest.raises(cr.Rejected, match="editable install recorded"):
+        world.generate()
+
+
+# --- location: synced folders and the repository -----------------------------------------
+
+
+def test_venv_in_a_synced_folder_fails_generation(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    world.venv = world.tmp / "Library" / "CloudStorage" / "GoogleDrive-x" / "venv"
+    world.site = world.venv / "lib/python3.14/site-packages"
+    world.build()
+    with pytest.raises(cr.Rejected, match="synced folder"):
+        world.generate()
+
+
+@pytest.mark.parametrize("path, expected", [
+    ("/Users/u/Library/CloudStorage/GoogleDrive-a/x", True),
+    ("/Users/u/Library/Mobile Documents/com~apple~CloudDocs/x", True),
+    ("/Users/u/LIBRARY/cloudstorage/x", True),
+    ("/Users/u/.local/share/mtg-notion-manager/venvs/prod", False),
+])
+def test_synced_folder_detection(path: str, expected: bool) -> None:
+    assert ra.synced(path) is expected
+
+
+def test_venv_inside_the_repository_is_refused() -> None:
+    assert ra.location_problems("venv", str(REPO_ROOT / ".venv-prod")) == \
+        ["venv is inside the repository"] or ra.synced(str(REPO_ROOT))
+
+
+# --- symlinks and tampering -----------------------------------------------------------------
+
+
+def test_symlink_replacement_after_approval_fails(world: World) -> None:
+    digest = world.approve()
+    target = world.site / "httpx/__init__.py"
+    other = world.write(world.site / "httpx/_real.py", b"")
+    target.unlink()
+    target.symlink_to(other)
+    assert status(world.verify(digest), "tree_inventory") == "FAIL"
+
+
+def test_symlink_to_a_directory_is_refused(world: World) -> None:
+    (world.site / "linked").symlink_to(world.tmp)
+    with pytest.raises(cr.Rejected, match="symlink"):
+        world.generate()
+
+
+def test_runtime_tampering_after_approval_fails(world: World) -> None:
+    digest = world.approve()
+    (world.runtime / "lib/python3.14/os.py").write_bytes(b"# changed\n")
+    assert status(world.verify(digest), "tree_inventory") == "FAIL"
+
+
+def test_interpreter_tampering_after_approval_fails(world: World) -> None:
+    digest = world.approve()
+    (world.venv / "bin/python3.14").write_bytes(macho(tail=b"other"))
+    assert status(world.verify(digest), "interpreter_integrity") == "FAIL"
+
+
+def test_wrong_interpreter_path_fails(world: World) -> None:
+    digest = world.approve()
+    result = world.verify(digest, python=str(world.venv / "bin/../bin/python3.14"))
+    assert status(result, "interpreter_path") == "FAIL"
+
+
+# --- native binaries ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dylibs, rpaths, ok", [
+    ((SYSTEM,), (), True),
+    (("/System/Library/Frameworks/Security.framework/Versions/A/Security",), (), True),
+    (("/opt/homebrew/lib/libssl.3.dylib",), (), False),
+    (("@rpath/libssl.3.dylib",), ("@loader_path/../..",), True),
+    (("@rpath/libssl.3.dylib",), (), False),
+    (("@rpath/libmissing.dylib",), ("@loader_path/../..",), False),
+    (("@loader_path/../../libssl.3.dylib",), (), True),
+    (("@loader_path/../../../../../../outside.dylib",), (), False),
+    (("/usr/lib/../../opt/evil.dylib",), (), False),
+    ((SYSTEM,), ("/opt/homebrew/lib",), False),
+])
+def test_native_dependencies(world: World, dylibs: tuple[str, ...], rpaths: tuple[str, ...],
+                             ok: bool) -> None:
+    path = world.runtime / "lib/python3.14/lib-dynload/_ssl.cpython-314-darwin.so"
+    path.write_bytes(macho(dylibs, rpaths))
+    if ok:
+        world.generate()
+    else:
+        with pytest.raises(cr.Rejected, match="native"):
+            world.generate()
+
+
+@pytest.mark.parametrize("data", [
+    b"\xcf\xfa\xed\xfe" + b"\x00" * 8,
+    macho()[:40],
+    struct.pack("<IiiIIIII", 0xFEEDFACF, 0, 0, 6, 1, 4, 0, 0) + b"\x0c\x00\x00\x00",
+    b"\xca\xfe\xba\xbe\x00\x00\x00\x09",
+])
+def test_unparseable_native_binaries_fail(world: World, data: bytes) -> None:
+    world.write(world.site / "httpx/_native.so", data)
+    with pytest.raises(cr.Rejected, match="native"):
+        world.generate()
+
+
+def test_fat_binary_slices_are_all_checked() -> None:
+    good, bad = macho(), macho(("/opt/x.dylib",))
+    header = struct.pack(">II", 0xCAFEBABE, 2)
+    offset1, offset2 = 64, 64 + len(good)
+    table = struct.pack(">iiIII", 0, 0, offset1, len(good), 0) + \
+        struct.pack(">iiIII", 0, 0, offset2, len(bad), 0)
+    data = (header + table).ljust(64, b"\x00") + good + bad
+    dylibs, _ = ra.macho_imports(data)
+    assert dylibs == [SYSTEM, "/opt/x.dylib"]
+
+
+# --- environment, TOCTOU, secrets ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["PYTHONPATH", "DYLD_INSERT_LIBRARIES", "NOTION_API_KEY",
+                                  "PIP_INDEX_URL", "__PYVENV_LAUNCHER__", "LD_PRELOAD"])
+def test_injected_environment_fails_without_showing_the_value(world: World, name: str) -> None:
+    digest = world.approve()
+    result = world.verify(digest, environ={**world.environ, name: SECRET})
+    assert status(result, "environment") == "FAIL"
+    assert SECRET not in json.dumps(result.as_dict())
+
+
+def test_change_during_verification_fails(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    digest = world.approve()
+    original = ra.static_checks
+
+    def mutate(manifest: dict[str, Any], lock_text: str) -> Any:
+        checks = original(manifest, lock_text)
+        (world.site / "httpx/__init__.py").write_bytes(b"swapped\n")
+        return checks
+
+    monkeypatch.setattr(ra, "static_checks", mutate)
+    assert status(world.verify(digest), "toctou") == "FAIL"
+
+
+def test_lock_replaced_during_verification_fails(world: World,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    digest = world.approve()
+    original = ra.static_checks
+
+    def mutate(manifest: dict[str, Any], lock_text: str) -> Any:
+        checks = original(manifest, lock_text)
+        world.lock.unlink()
+        world.lock.write_text(LOCK_TEXT)
+        return checks
+
+    monkeypatch.setattr(ra, "static_checks", mutate)
+    result = world.verify(digest)
+    assert status(result, "toctou") == "FAIL" and "lock" in detail(result)
+
+
+def test_secret_files_in_a_tree_appear_only_as_hashes(world: World) -> None:
+    world.write(world.venv / "bin/.env", f"NOTION_API_KEY={SECRET}\n".encode())
+    digest = world.approve()
+    assert SECRET not in world.manifest_path.read_text()
+    result = world.verify(digest)
+    assert result.status == "PASS" and SECRET not in json.dumps(result.as_dict())
+
+
+# --- the module cannot execute anything ----------------------------------------------------
+
+
+def test_module_has_no_execution_or_network_code() -> None:
+    tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            imported.add((node.module or "").split(".")[0])
+    assert imported <= {"__future__", "argparse", "datetime", "hashlib", "importlib", "io",
+                        "json", "os", "re", "struct", "sys", "zipfile", "pathlib", "typing"}
+    forbidden = {"system", "popen", "posix_spawn", "posix_spawnp", "fork", "forkpty", "kill",
+                 "killpg", "startfile", "subprocess", "socket", "ctypes", "eval", "exec"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            assert node.attr not in forbidden and not node.attr.startswith(
+                ("execl", "execv", "spawn")), node.attr
+        if isinstance(node, ast.Name):
+            assert node.id not in forbidden, node.id
+    # importlib only loads the fixed sibling scripts/cutover_readiness.py
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute) and n.func.attr == "spec_from_file_location"]
+    assert len(calls) == 1
+
+
+def test_expected_sys_path(world: World) -> None:
+    manifest = world.generate()
+    assert ra.expected_sys_path(manifest) == [
+        f"{world.runtime}/lib/python314.zip", f"{world.runtime}/lib/python3.14",
+        f"{world.runtime}/lib/python3.14/lib-dynload",
+        f"{world.venv}/lib/python3.14/site-packages"]
