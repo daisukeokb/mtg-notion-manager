@@ -232,6 +232,9 @@ def test_startup_mismatches_fail(setup: Setup, change: str) -> None:
     run = setup.runner(startup=setup.observation(False, **changes))
     checks = setup.observe(run)
     assert statuses(checks)["startup_observation"] == "FAIL", checks
+    if change in ("synced_import", "repo_import"):
+        failed = [c for c in checks if c.name == "startup_observation"][0]
+        assert "synced folder or the repository" in failed.detail
     assert "application_observation" not in statuses(checks)
 
 

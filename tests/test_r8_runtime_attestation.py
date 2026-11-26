@@ -474,6 +474,21 @@ def test_startup_code_in_the_venv_fails_generation(world: World, name: str, data
         world.generate()
 
 
+def test_pth_pointing_inside_the_trees_is_refused_too(world: World) -> None:
+    # R7 accepts a path-only .pth inside the trees; schema 3 accepts no .pth at all.
+    world.write(world.site / "inside.pth", f"{world.site / 'httpx'}\n".encode())
+    with pytest.raises(cr.Rejected, match=r"\.pth file in the venv"):
+        world.generate()
+
+
+def test_lock_changed_without_changing_its_pins_fails(world: World) -> None:
+    digest = world.approve()
+    world.lock.write_text(LOCK_TEXT.replace("# synthetic lock", "# synthetic lock (edited)"))
+    result = world.verify(digest)
+    assert status(result, "build") == "FAIL"
+    assert "differs from the one recorded" in detail(result)
+
+
 def test_pth_added_after_approval_fails(world: World) -> None:
     digest = world.approve()
     world.write(world.site / "zz.pth", b"/tmp\n")
