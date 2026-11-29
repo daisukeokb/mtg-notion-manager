@@ -36,12 +36,15 @@ PRODUCTION CUTOVER IS NOT AUTHORIZED.
 from __future__ import annotations
 
 import argparse
+import base64
+import csv
 import datetime
 import hashlib
 import importlib.util
 import io
 import json
 import os
+import pwd
 import re
 import struct
 import sys
@@ -83,7 +86,16 @@ GATE_IDS = ("step0", "1", "2", "3", "4", "5", "6-7", "8")
 #: The manifest must be generated right after the gate run (trust on first use).
 MAX_GATE_AGE_SECONDS = 3600
 #: Folders that a sync client can change without a local action (folded, see cr.fold).
-SYNCED_MARKERS = ("/library/cloudstorage/", "/library/mobile documents/")
+SYNCED_MARKERS = ("/library/cloudstorage/", "/library/mobile documents/", "/volumes/googledrive/")
+#: Folder names that sync clients use (folded; matched as a whole path component, or as its
+#: start for "Dropbox (Team)" / "OneDrive - Org" style names).
+SYNCED_COMPONENTS = ("dropbox", "onedrive", "google drive", "googledrive", "box", "box sync",
+                     "icloud drive", "pcloud drive", "mega", "sync")
+#: Folders below HOME that iCloud "Desktop & Documents" may sync in place.
+SYNCED_HOME_FOLDERS = ("desktop", "documents")
+#: The runtime that Cutover Safety Gate item 4 verifies, relative to the account's home
+#: directory (scripts/verify_cutover_gate.py RUNTIME_DIR / ARCHIVE_ROOT; tested equal).
+GATE_RUNTIME_RELATIVE = ".local/share/mtg-notion-manager/runtimes/cpython-3.14.10+20261026/python"
 #: Libraries a native binary may load from outside the trees (the signed system).
 SYSTEM_LIBRARIES = ("/usr/lib/", "/System/Library/")
 WHEEL_NAME = re.compile(r"^mtg_notion_manager-([0-9][0-9A-Za-z.+!-]*)-py3-none-any\.whl$")
@@ -109,10 +121,30 @@ def site_relative(python_version: str) -> str:
     return f"lib/python{'.'.join(python_version.split('.')[:2])}/site-packages"
 
 
+def account_home() -> Path:
+    """The account's home directory from the password database (not $HOME, which the caller
+    controls)."""
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
 def synced(path: str) -> bool:
-    folded = cr.fold(os.path.realpath(path) + "/")
-    return any(marker in folded for marker in SYNCED_MARKERS) or \
-        any(marker in cr.fold(path + "/") for marker in SYNCED_MARKERS)
+    """A heuristic (fail closed on the known names; an unknown sync client is not detected):
+    a path in a sync client's folder, or in Desktop / Documents of the account's home."""
+    home = cr.fold(os.path.realpath(account_home()))
+    for variant in {cr.fold(os.path.realpath(path)), cr.fold(os.path.normpath(path))}:
+        if any(marker in variant + "/" for marker in SYNCED_MARKERS):
+            return True
+        if any(part == name or part.startswith((name + " ", name + "-", name + "("))
+               for part in variant.split("/") for name in SYNCED_COMPONENTS):
+            return True
+        if any(variant == f"{home}/{name}" or variant.startswith(f"{home}/{name}/")
+               for name in SYNCED_HOME_FOLDERS):
+            return True
+    return False
+
+
+def gate_runtime_root() -> str:
+    return os.path.realpath(account_home() / GATE_RUNTIME_RELATIVE)
 
 
 def inside_repository(path: str) -> bool:
@@ -301,7 +333,8 @@ def install_problems(venv: Path, venv_tree: dict[str, str], site: str) -> list[s
             problems.append(f".pth file in the venv: {key}")
         elif base.startswith(("__editable__", "_editable_impl")):
             problems.append(f"editable-install file in the venv: {key}")
-        elif "/__pycache__/" in f"/{cr.fold(key)}" and key.startswith(site + "/"):
+        elif key.startswith(site + "/") and ("/__pycache__/" in f"/{cr.fold(key)}"
+                                             or base.endswith((".pyc", ".pyo"))):
             problems.append(f"compiled cache in site-packages: {key}")
         elif base == "direct_url.json" and key.startswith(site + "/"):
             try:
@@ -317,6 +350,103 @@ def install_problems(venv: Path, venv_tree: dict[str, str], site: str) -> list[s
     return problems[:40]
 
 
+def _record_digest(value: str) -> str | None:
+    """RECORD's ``sha256=<urlsafe base64, no padding>`` as hex; None if absent or another
+    algorithm."""
+    if not value.startswith("sha256="):
+        return None
+    encoded = value[len("sha256="):]
+    try:
+        raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+    except ValueError:
+        return None
+    return raw.hex() if len(raw) == 32 else None
+
+
+def ownership_problems(venv: Path, venv_tree: dict[str, str], site: str) -> list[str]:
+    """Every file in site-packages belongs to exactly the distributions whose RECORD lists it,
+    with the sha256 RECORD gives (a stray module that would shadow an optional import, or a
+    file added to a dependency's directory, has no owner). RECORD itself is pinned by the
+    tree inventory; only RECORD may list itself without a hash."""
+    problems: list[str] = []
+    owned: set[str] = set()
+    records = sorted(k for k in venv_tree if k.startswith(site + "/")
+                     and k.count("/") == site.count("/") + 2
+                     and k.split("/")[-2].endswith(".dist-info") and k.endswith("/RECORD"))
+    for key in records:
+        try:
+            pinned = cr.read_pinned(venv / key, cr.CONFIG_LIMIT * 64, keep=True)
+            rows = list(csv.reader(io.StringIO(pinned.data.decode("utf-8"))))
+        except (Rejected, UnicodeDecodeError, csv.Error) as exc:
+            problems.append(f"unreadable {key}: {exc}")
+            continue
+        if pinned.sha256 != venv_tree[key]:
+            problems.append(f"{key} is not the file pinned by the manifest")
+            continue
+        for row in rows:
+            if not row:
+                continue
+            if len(row) != 3:
+                problems.append(f"{key}: malformed row")
+                break
+            path = os.path.normpath(os.path.join(site, row[0]))
+            if path.startswith("../") or os.path.isabs(path):
+                problems.append(f"{key}: path outside the venv: {row[0]!r}")
+                continue
+            if not path.startswith(site + "/"):
+                if path not in venv_tree:  # e.g. ../../../bin/<script>
+                    problems.append(f"{key}: lists a missing file: {row[0]!r}")
+                continue
+            if path in owned:
+                problems.append(f"{key}: a file owned twice: {row[0]!r}")
+            owned.add(path)
+            digest = _record_digest(row[1])
+            if path == key and not row[1]:
+                continue
+            if path not in venv_tree:
+                problems.append(f"{key}: lists a missing file: {row[0]!r}")
+            elif digest is None or venv_tree[path] != digest:
+                problems.append(f"{key}: hash differs from RECORD: {row[0]!r}")
+    unowned = sorted(k for k in venv_tree if k.startswith(site + "/") and k not in owned)
+    if unowned:
+        problems.append(f"files in site-packages owned by no distribution: {unowned[:20]}")
+    return problems[:40]
+
+
+# --- the source checkout the verifier runs from --------------------------------------------
+
+#: The checkout the verifier runs from (a clean clone of the approved commit; tests point it
+#: at a synthetic one).
+SOURCE_ROOT = REPO_ROOT
+
+
+def checkout_problems(build: dict[str, Any]) -> list[str]:
+    """The verifier's own checkout must be the approved commit (detached HEAD), and the
+    project files of the wheel must be byte for byte its src/mtg_notion_manager (no file more,
+    none less; compiled caches of the checkout are ignored)."""
+    problems = []
+    try:
+        head = cr.read_pinned(SOURCE_ROOT / ".git" / "HEAD", 128, keep=True).data
+    except Rejected as exc:
+        return [f"the verifier's checkout has no readable .git/HEAD: {exc}"]
+    if head != (build["source_commit"] + "\n").encode():
+        problems.append("the verifier's checkout is not the source commit (detached HEAD "
+                        "expected)")
+    package = SOURCE_ROOT / "src" / PROJECT
+    try:
+        tree = cr.walk_tree(package)
+    except Rejected as exc:
+        return problems + [str(exc)]
+    checkout = {f"{PROJECT}/{k}": v for k, v in tree.entries.items()
+                if "__pycache__" not in k.split("/") and not k.endswith(".pyc")}
+    wheel = {k: v for k, v in build["wheel_files"].items() if k.startswith(f"{PROJECT}/")}
+    if checkout != wheel:
+        differ = sorted(set(checkout.items()) ^ set(wheel.items()))
+        problems.append(f"the wheel's package files differ from the checkout: "
+                        f"{sorted({k for k, _ in differ})[:20]}")
+    return problems
+
+
 # --- native binaries (Mach-O load commands, parsed without loading anything) ---------------
 
 _MH = {b"\xcf\xfa\xed\xfe": ("<", 32), b"\xce\xfa\xed\xfe": ("<", 28),
@@ -325,6 +455,9 @@ _FAT = {b"\xca\xfe\xba\xbe": 20, b"\xca\xfe\xba\xbf": 32}
 _LOAD_COMMANDS = {0xC: "load", 0x80000018: "weak", 0x8000001F: "reexport", 0x20: "lazy",
                   0x80000023: "upward"}
 LC_RPATH = 0x8000001C
+LC_LOAD_DYLINKER = 0xE
+#: Load commands that change how dyld itself behaves; none is accepted.
+LC_DYLD_ENVIRONMENT = 0x27
 MAX_LOAD_COMMANDS = 4096
 
 
@@ -389,7 +522,15 @@ def macho_imports(data: bytes) -> tuple[list[str], list[str]]:
         if size < 8 or position + size > end:
             raise Rejected("Mach-O load command size out of range")
         blob = data[position:position + size]
-        if command in _LOAD_COMMANDS or command == LC_RPATH:
+        if command == LC_DYLD_ENVIRONMENT:
+            raise Rejected("Mach-O LC_DYLD_ENVIRONMENT is not accepted")
+        if command == LC_LOAD_DYLINKER:
+            if size < 12:
+                raise Rejected("Mach-O load command too short")
+            (offset,) = struct.unpack(order + "I", blob[8:12])
+            if _cstring(blob, offset) != "/usr/lib/dyld":
+                raise Rejected("Mach-O dynamic linker is not /usr/lib/dyld")
+        elif command in _LOAD_COMMANDS or command == LC_RPATH:
             if size < 12:
                 raise Rejected("Mach-O load command too short")
             (offset,) = struct.unpack(order + "I", blob[8:12])
@@ -470,7 +611,7 @@ def _timestamp(value: Any) -> datetime.datetime:
     return parsed.replace(tzinfo=datetime.timezone.utc)
 
 
-def check_gate_report(provenance: dict[str, Any], created_at: str) -> Check:
+def check_gate_report(provenance: dict[str, Any], created_at: str, runtime_root: str) -> Check:
     """PASS: the manifest names the archive verified by the Cutover Safety Gate and a report
     of a gate run (pinned by sha256) with every gate and the rollback precondition PASS, made
     by the gate script of this checkout, that finished before the manifest was generated and
@@ -478,6 +619,10 @@ def check_gate_report(provenance: dict[str, Any], created_at: str) -> Check:
     checks that the recorded run is complete and consistent. Nothing recorded: UNVERIFIED."""
     archive = provenance.get("archive_sha256")
     report_path = provenance.get("gate_report")
+    if runtime_root != gate_runtime_root():
+        return Check("provenance", FAIL, "the manifest's runtime is not the runtime the Cutover "
+                                         "Safety Gate verifies (scripts/verify_cutover_gate.py "
+                                         "RUNTIME_DIR)")
     if archive is None or report_path is None:
         return Check("provenance", UNVERIFIED, "no archive or gate report recorded")
     if archive != cr.VERIFIED_ARCHIVE_SHA256:
@@ -681,7 +826,7 @@ def generate(runtime_root: Path, venv: Path, wheel: Path, source_commit: str,
             parse_lock(lock_text), WHEEL_NAME.match(wheel.name).group(1), pinned_pip_version())
     except Rejected as exc:
         problems.append(str(exc))
-    checks = [check_gate_report(manifest["provenance"], created)] + \
+    checks = [check_gate_report(manifest["provenance"], created, runtime_text)] + \
         static_checks(manifest, lock_text)
     if all(c.status == PASS for c in checks):
         checks += cr.check_startup_paths(runtime_root, venv, [runtime_root, venv], major_minor)[0]
@@ -713,13 +858,14 @@ def static_checks(manifest: dict[str, Any], lock_text: str) -> list[Check]:
         location_problems("venv", str(venv))
     checks.append(Check("location", FAIL if location else PASS,
                         "; ".join(location) or "outside synced folders and the repository"))
-    problems = build_problems(manifest, lock_text)
+    problems = build_problems(manifest, lock_text) + checkout_problems(manifest["build"])
     checks.append(Check("build", FAIL if problems else PASS, "; ".join(problems) or
                         f"wheel {manifest['build']['wheel_name']} from "
                         f"{manifest['build']['source_commit']}, lock "
                         f"{manifest['build']['lock_sha256']}"))
     site = site_relative(manifest["python_version"])
-    problems = install_problems(venv, manifest["trees"]["venv"], site)
+    problems = install_problems(venv, manifest["trees"]["venv"], site) + \
+        ownership_problems(venv, manifest["trees"]["venv"], site)
     checks.append(Check("installs", FAIL if problems else PASS, "; ".join(problems) or
                         "no .pth, editable install or compiled cache in the venv"))
     roots = {"runtime": runtime, "venv": venv}
@@ -771,7 +917,8 @@ def verify(manifest_path: Path, expected_manifest_sha256: str | None, requested_
     checks.append(check_verifier(manifest["verifier"]))
     if checks[-1].status != PASS:
         return BootstrapResult(cr.overall(checks), checks)
-    checks.append(check_gate_report(manifest["provenance"], manifest["created_at"]))
+    checks.append(check_gate_report(manifest["provenance"], manifest["created_at"],
+                                    manifest["runtime_root"]))
 
     runtime, venv = Path(manifest["runtime_root"]), Path(manifest["venv"])
     expected_python = venv / manifest["interpreter"]["path"]

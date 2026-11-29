@@ -101,7 +101,8 @@ _flags = ("isolated", "ignore_environment", "no_user_site", "dont_write_bytecode
           "safe_path", "inspect", "interactive", "verbose", "dev_mode")
 out = {"sys_path": list(sys.path), "flags": {k: int(getattr(sys.flags, k)) for k in _flags},
        "executable": sys.executable, "prefix": sys.prefix, "base_prefix": sys.base_prefix,
-       "exec_prefix": sys.exec_prefix, "version": sys.version.split()[0],
+       "exec_prefix": sys.exec_prefix, "base_exec_prefix": sys.base_exec_prefix,
+       "version": sys.version.split()[0],
        "startup_modules": _startup, "events": []}
 if "--import-app" in sys.argv[1:]:
     def _hook(event, args):
@@ -118,7 +119,7 @@ EXPECTED_FLAGS = {"isolated": 1, "ignore_environment": 1, "no_user_site": 1,
                   "dont_write_bytecode": 1, "no_site": 0, "safe_path": 1, "inspect": 0,
                   "interactive": 0, "verbose": 0, "dev_mode": 0}
 OBSERVATION_KEYS = {"sys_path", "flags", "executable", "prefix", "base_prefix", "exec_prefix",
-                    "version", "startup_modules", "events"}
+                    "base_exec_prefix", "version", "startup_modules", "events"}
 NON_FILE_ORIGINS = (None, "built-in", "frozen")
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -193,7 +194,8 @@ def compare_observation(manifest: dict[str, Any], python: str, data: dict[str, A
         problems.append(f"sys.flags differ: {data['flags']}")
     runtime, venv = manifest["runtime_root"], manifest["venv"]
     for key, expected in (("executable", python), ("prefix", venv), ("exec_prefix", venv),
-                          ("base_prefix", runtime), ("version", manifest["python_version"])):
+                          ("base_prefix", runtime), ("base_exec_prefix", runtime),
+                          ("version", manifest["python_version"])):
         if data[key] != expected:
             problems.append(f"{key} is {data[key]!r}, expected {expected!r}")
     if data["events"]:
@@ -207,6 +209,12 @@ def compare_observation(manifest: dict[str, Any], python: str, data: dict[str, A
     if app:
         site = Path(venv) / ra.site_relative(manifest["python_version"])
         problems += module_problems(data["app_modules"], [stdlib, site], listed, "application")
+        package = site / ra.PROJECT
+        for name, origin in sorted(data["app_modules"].items()):
+            if name.split(".")[0] == ra.PROJECT and origin not in NON_FILE_ORIGINS and not \
+                    cr._inside(Path(os.path.normpath(origin)), package):
+                problems.append(f"application: {name} is not loaded from the venv's "
+                                f"{ra.PROJECT} package: {origin}")
         if "mtg_notion_manager.cli" not in data["app_modules"]:
             problems.append("the application module was not imported")
     return problems
@@ -290,6 +298,11 @@ def observe_startup(bootstrap: Any, python: str, home: Path, canary: Path, work:
             changed += cr.compare_tree(tree, manifest["trees"][tree], cr.walk_tree(root))
         except cr.Rejected as exc:
             changed.append(str(exc))
+    try:
+        if ra.verifier_hashes() != manifest["verifier"]:
+            changed.append("the verifier")
+    except cr.Rejected:
+        changed.append("the verifier")
     if changed or os.listdir(work):
         checks.append(Check("toctou", FAIL, f"changed during the observation: {changed[:10]}"))
         return checks
@@ -308,11 +321,10 @@ def main(argv: list[str]) -> int:
     environ = dict(os.environ)
     bootstrap = ra.verify(args.manifest, args.manifest_sha256, args.python, environ)
     checks = list(bootstrap.checks)
-    if not environ.get("HOME"):
-        checks.append(Check("isolation", BLOCKED, "HOME is not set"))
-    else:
-        checks += observe_startup(bootstrap, args.python, Path(environ["HOME"]),
-                                  args.home_canary, args.work)
+    # The account's home from the password database: $HOME is the caller's to choose, and a
+    # different one would leave the real home readable inside the sandbox.
+    checks += observe_startup(bootstrap, args.python, ra.account_home(), args.home_canary,
+                              args.work)
     status = cr.overall(checks)
     print(json.dumps({"status": status, "checks": [c.as_dict() for c in checks]}, indent=2,
                      ensure_ascii=False))

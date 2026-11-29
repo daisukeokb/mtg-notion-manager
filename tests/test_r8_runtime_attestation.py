@@ -5,6 +5,7 @@ No interpreter of a fixture is ever started; the "binaries" are synthetic Mach-O
 from __future__ import annotations
 
 import ast
+import base64
 import datetime
 import hashlib
 import importlib.util
@@ -39,10 +40,11 @@ SYSTEM = "/usr/lib/libSystem.B.dylib"
 
 
 def macho(dylibs: tuple[str, ...] = (SYSTEM,), rpaths: tuple[str, ...] = (),
-          tail: bytes = b"") -> bytes:
-    """A minimal 64-bit little-endian Mach-O header with LC_LOAD_DYLIB / LC_RPATH commands."""
+          tail: bytes = b"", others: tuple[tuple[int, str], ...] = ()) -> bytes:
+    """A minimal 64-bit little-endian Mach-O header with LC_LOAD_DYLIB / LC_RPATH commands
+    (and other string commands, e.g. LC_LOAD_DYLINKER / LC_DYLD_ENVIRONMENT)."""
     commands = b""
-    entries = [(0xC, d) for d in dylibs] + [(0x8000001C, r) for r in rpaths]
+    entries = [(0xC, d) for d in dylibs] + [(0x8000001C, r) for r in rpaths] + list(others)
     for command, name in entries:
         text = name.encode() + b"\x00"
         fixed = 24 if command == 0xC else 12
@@ -90,8 +92,9 @@ class World:
     and a gate report, all under tmp_path (outside synced folders and the repository)."""
 
     def __init__(self, tmp: Path) -> None:
-        self.tmp = Path(os.path.realpath(tmp))
-        self.runtime = self.tmp / "runtimes" / "python"
+        self.tmp = Path(os.path.realpath(tmp))  # also the synthetic account home
+        self.runtime = self.tmp / ra.GATE_RUNTIME_RELATIVE
+        self.checkout = self.tmp / "clean-clone"
         self.venv = self.tmp / "venvs" / "prod"
         self.site = self.venv / "lib/python3.14/site-packages"
         self.wheel = self.tmp / "dist" / "mtg_notion_manager-0.1.0-py3-none-any.whl"
@@ -101,6 +104,8 @@ class World:
         self.manifest_path = self.tmp / "manifest.json"
         self.environ = {"HOME": str(self.tmp), "PATH": "/usr/bin:/bin"}
         self.wheel_files = dict(WHEEL_FILES)
+        #: extra site-packages files and the dist-info that owns them in RECORD
+        self.extra_owned: dict[str, str] = {}
 
     def write(self, path: Path, data: bytes) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,9 +140,40 @@ class World:
         self.write(info / "direct_url.json", json.dumps(
             {"archive_info": {}, "url": f"file://{self.wheel}"}).encode())
         self.write(self.listing, listing_for(self.wheel_files).encode())
+        self.write(self.checkout / ".git/HEAD", (COMMIT + "\n").encode())
+        for name, data in self.wheel_files.items():
+            if name.startswith("mtg_notion_manager/"):
+                self.write(self.checkout / "src" / name, data)
+        self.write_records()
         self.write(self.lock, LOCK_TEXT.encode())
         self.write_report(finished_ago)
         return self
+
+    def write_records(self) -> None:
+        """A RECORD per distribution listing its files with their hashes, as pip writes it."""
+        groups: dict[str, list[str]] = {}
+        for path in sorted(self.site.rglob("*")):
+            if not path.is_file() or path.is_symlink():
+                continue
+            relative = str(path.relative_to(self.site))
+            top = relative.split("/", 1)[0]
+            owner = self.extra_owned.get(relative) or (top if top.endswith(".dist-info") else next(
+                (d.name for d in self.site.glob("*.dist-info")
+                 if d.name.split("-")[0] == top), None))
+            if owner is not None:
+                groups.setdefault(owner, []).append(relative)
+        for owner, files in groups.items():
+            record = self.site / owner / "RECORD"
+            rows = []
+            for relative in files:
+                if relative == f"{owner}/RECORD":
+                    continue
+                digest = hashlib.sha256((self.site / relative).read_bytes()).digest()
+                encoded = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+                size = (self.site / relative).stat().st_size
+                rows.append(f"{relative},sha256={encoded},{size}\n")
+            rows.append(f"{owner}/RECORD,,\n")
+            record.write_text("".join(rows))
 
     def write_report(self, finished_ago: float = 60, **changes: Any) -> None:
         finished = datetime.datetime.now(datetime.timezone.utc) - \
@@ -169,10 +205,14 @@ class World:
 
 
 @pytest.fixture(autouse=True)
-def _verifier_outside_synced_folders(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def _synthetic_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # The checkout running the tests may itself be in a synced folder; the location rule is
-    # tested separately below.
-    monkeypatch.setattr(ra, "VERIFIER_DIR", tmp_path)
+    # tested separately below. tmp_path is the synthetic account home (the gate's runtime is
+    # below it) and holds the synthetic clean clone the verifier "runs from".
+    real = Path(os.path.realpath(tmp_path))
+    monkeypatch.setattr(ra, "VERIFIER_DIR", real / "verifier")
+    monkeypatch.setattr(ra, "account_home", lambda: real)
+    monkeypatch.setattr(ra, "SOURCE_ROOT", real / "clean-clone")
 
 
 @pytest.fixture
@@ -327,7 +367,8 @@ def test_gate_report_changed_after_generation_fails(world: World) -> None:
 
 def test_missing_provenance_is_unverified() -> None:
     check = ra.check_gate_report({"archive_sha256": None, "gate_report": None,
-                                  "gate_report_sha256": None}, "2026-01-01T00:00:00.000000Z")
+                                  "gate_report_sha256": None}, "2026-01-01T00:00:00.000000Z",
+                                 ra.gate_runtime_root())
     assert check.status == "UNVERIFIED"
 
 
@@ -469,7 +510,11 @@ def test_lock_parser_is_strict(text: str) -> None:
 ])
 def test_startup_code_in_the_venv_fails_generation(world: World, name: str, data: bytes,
                                                    match: str) -> None:
+    # Owned by a distribution (RECORD), so that the specific rule - not the ownership rule -
+    # has to refuse it.
     world.write(world.site / name, data)
+    world.extra_owned[name] = "httpx-0.28.1.dist-info"
+    world.write_records()
     with pytest.raises(cr.Rejected, match=match):
         world.generate()
 
@@ -674,8 +719,9 @@ def test_module_has_no_execution_or_network_code() -> None:
             imported |= {alias.name.split(".")[0] for alias in node.names}
         elif isinstance(node, ast.ImportFrom):
             imported.add((node.module or "").split(".")[0])
-    assert imported <= {"__future__", "argparse", "datetime", "hashlib", "importlib", "io",
-                        "json", "os", "re", "struct", "sys", "zipfile", "pathlib", "typing"}
+    assert imported <= {"__future__", "argparse", "base64", "csv", "datetime", "hashlib",
+                        "importlib", "io", "json", "os", "pwd", "re", "struct", "sys", "zipfile",
+                        "pathlib", "typing"}
     forbidden = {"system", "popen", "posix_spawn", "posix_spawnp", "fork", "forkpty", "kill",
                  "killpg", "startfile", "subprocess", "socket", "ctypes", "eval", "exec"}
     for node in ast.walk(tree):
@@ -696,3 +742,116 @@ def test_expected_sys_path(world: World) -> None:
         f"{world.runtime}/lib/python314.zip", f"{world.runtime}/lib/python3.14",
         f"{world.runtime}/lib/python3.14/lib-dynload",
         f"{world.venv}/lib/python3.14/site-packages"]
+
+
+# --- second-audit findings (F1-F7) ---------------------------------------------------------
+
+
+def test_a_runtime_other_than_the_gates_fails_provenance(tmp_path: Path) -> None:
+    # F1: a copy of the runtime elsewhere must not inherit the gate run of the real one.
+    world = World(tmp_path)
+    world.runtime = world.tmp / "copies" / "python"
+    world.build()
+    with pytest.raises(cr.Rejected, match="not the runtime the Cutover Safety Gate verifies"):
+        world.generate()
+
+
+def test_gate_runtime_is_the_gate_scripts_runtime() -> None:
+    spec = importlib.util.spec_from_file_location("gate_for_r8",
+                                                  REPO_ROOT / "scripts/verify_cutover_gate.py")
+    assert spec is not None and spec.loader is not None
+    gate = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = gate
+    spec.loader.exec_module(gate)
+    expected = (gate.RUNTIME_DIR / gate.ARCHIVE_ROOT).relative_to(Path.home())
+    assert str(expected) == ra.GATE_RUNTIME_RELATIVE
+
+
+def test_the_account_home_does_not_come_from_the_environment(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.undo()  # the real function, not the fixture's synthetic account
+    monkeypatch.setenv("HOME", "/tmp/elsewhere")
+    import pwd
+
+    assert str(ra.account_home()) == pwd.getpwuid(os.getuid()).pw_dir
+
+
+@pytest.mark.parametrize("change", ["head", "edited", "extra", "missing"])
+def test_the_verifier_checkout_must_be_the_source_commit(world: World, change: str) -> None:
+    # F2: the source commit is checked against the checkout the verifier runs from.
+    if change == "head":
+        (world.checkout / ".git/HEAD").write_text("2" * 40 + "\n")
+    elif change == "edited":
+        (world.checkout / "src/mtg_notion_manager/cli.py").write_text("changed\n")
+    elif change == "extra":
+        world.write(world.checkout / "src/mtg_notion_manager/extra.py", b"x\n")
+    else:
+        (world.checkout / "src/mtg_notion_manager/cli.py").unlink()
+    with pytest.raises(cr.Rejected, match="checkout"):
+        world.generate()
+
+
+def test_a_checkout_changed_after_approval_fails(world: World) -> None:
+    digest = world.approve()
+    (world.checkout / ".git/HEAD").write_text("ref: refs/heads/main\n")
+    result = world.verify(digest)
+    assert status(result, "build") == "FAIL" and "source commit" in detail(result)
+
+
+@pytest.mark.parametrize("name", ["brotli.py", "evilpkg/__init__.py", "httpx/_added.py"])
+def test_files_no_distribution_owns_fail_generation(world: World, name: str) -> None:
+    # F3: a stray module (e.g. one an optional import would pick up) has no RECORD owner.
+    world.write(world.site / name, b"x = 1\n")
+    with pytest.raises(cr.Rejected, match="owned by no distribution"):
+        world.generate()
+
+
+def test_sourceless_pyc_fails_generation(world: World) -> None:
+    world.write(world.site / "foo.pyc", b"\x00" * 16)
+    world.extra_owned["foo.pyc"] = "httpx-0.28.1.dist-info"
+    world.write_records()
+    with pytest.raises(cr.Rejected, match="compiled cache"):
+        world.generate()
+
+
+def test_a_file_that_differs_from_its_record_fails_generation(world: World) -> None:
+    (world.site / "idna/__init__.py").write_bytes(b"tampered\n")
+    with pytest.raises(cr.Rejected, match="hash differs from RECORD"):
+        world.generate()
+
+
+def test_a_record_listing_a_missing_file_fails_generation(world: World) -> None:
+    (world.site / "idna/__init__.py").unlink()
+    with pytest.raises(cr.Rejected, match="lists a missing file"):
+        world.generate()
+
+
+@pytest.mark.parametrize("path, expected", [
+    ("Dropbox/x", True), ("Dropbox (Team)/x", True), ("OneDrive - Org/x", True),
+    ("Google Drive/x", True), ("Documents/venv", True), ("Desktop/venv", True),
+    (".local/share/mtg-notion-manager/venvs/prod", False), ("Developer/venv", False),
+])
+def test_more_sync_providers_are_detected(path: str, expected: bool) -> None:
+    # F6 (a heuristic: an unknown sync client is not detected; R8-19)
+    assert ra.synced(str(ra.account_home() / path)) is expected
+    assert ra.synced("/Volumes/GoogleDrive/My Drive/x") is True
+
+
+def test_dyld_environment_load_command_is_refused(world: World) -> None:
+    # F7
+    path = world.runtime / "lib/python3.14/lib-dynload/_ssl.cpython-314-darwin.so"
+    path.write_bytes(macho(others=((0x27, "DYLD_INSERT_LIBRARIES=/tmp/evil.dylib"),)))
+    with pytest.raises(cr.Rejected, match="LC_DYLD_ENVIRONMENT"):
+        world.generate()
+
+
+@pytest.mark.parametrize("linker, ok", [("/usr/lib/dyld", True), ("/tmp/dyld", False)])
+def test_only_the_system_dynamic_linker_is_accepted(world: World, linker: str, ok: bool) -> None:
+    binary = macho(tail=b"interpreter", others=((0xE, linker),))
+    (world.runtime / "bin/python3.14").write_bytes(binary)
+    (world.venv / "bin/python3.14").write_bytes(binary)
+    if ok:
+        world.generate()
+    else:
+        with pytest.raises(cr.Rejected, match="dynamic linker"):
+            world.generate()

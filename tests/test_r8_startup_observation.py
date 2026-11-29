@@ -34,8 +34,11 @@ assert so.ra is ra
 
 
 @pytest.fixture(autouse=True)
-def _verifier_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(ra, "VERIFIER_DIR", tmp_path)
+def _synthetic_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    real = Path(os.path.realpath(tmp_path))
+    monkeypatch.setattr(ra, "VERIFIER_DIR", real / "verifier")
+    monkeypatch.setattr(ra, "account_home", lambda: real)
+    monkeypatch.setattr(ra, "SOURCE_ROOT", real / "clean-clone")
 
 
 class Setup:
@@ -56,6 +59,7 @@ class Setup:
             "sys_path": ra.expected_sys_path(self.manifest), "flags": dict(so.EXPECTED_FLAGS),
             "executable": self.python, "prefix": str(self.world.venv),
             "exec_prefix": str(self.world.venv), "base_prefix": str(runtime),
+            "base_exec_prefix": str(runtime),
             "version": "3.14.10", "events": [],
             "startup_modules": {"sys": "built-in", "_frozen_importlib": "frozen",
                                 "os": f"{runtime}/lib/python3.14/os.py",
@@ -189,7 +193,8 @@ def _path_with(setup: Setup, extra: str) -> list[str]:
 
 
 @pytest.mark.parametrize("change", [
-    "sys_path_extra", "sys_path_reordered", "sys_path_missing", "flags", "prefix", "executable",
+    "sys_path_extra", "sys_path_reordered", "sys_path_missing", "flags", "prefix", "exec_prefix",
+    "executable",
     "version", "startup_hook", "synced_import", "repo_import", "outside_import",
     "unlisted_import", "site_import_at_startup", "network_event",
 ])
@@ -208,6 +213,8 @@ def test_startup_mismatches_fail(setup: Setup, change: str) -> None:
         changes["flags"] = {**base["flags"], "isolated": 0}
     elif change == "prefix":
         changes["base_prefix"] = "/opt/python"
+    elif change == "exec_prefix":
+        changes["base_exec_prefix"] = "/opt/python"
     elif change == "executable":
         changes["executable"] = "/usr/bin/python3"
     elif change == "version":
@@ -238,7 +245,8 @@ def test_startup_mismatches_fail(setup: Setup, change: str) -> None:
     assert "application_observation" not in statuses(checks)
 
 
-@pytest.mark.parametrize("change", ["synced", "network", "not_imported", "native_unlisted"])
+@pytest.mark.parametrize("change", ["synced", "network", "not_imported", "native_unlisted",
+                                    "project_from_stdlib"])
 def test_application_mismatches_fail(setup: Setup, change: str) -> None:
     base = setup.observation(True)
     modules = dict(base["app_modules"])
@@ -250,8 +258,11 @@ def test_application_mismatches_fail(setup: Setup, change: str) -> None:
         changes["events"] = ["socket.getaddrinfo"]
     elif change == "not_imported":
         del modules["mtg_notion_manager.cli"]
-    else:
+    elif change == "native_unlisted":
         modules["lxml.etree"] = f"{setup.world.site}/lxml/etree.cpython-314-darwin.so"
+    else:  # F4: a listed file of the runtime posing as the project
+        modules["mtg_notion_manager.config"] = \
+            f"{setup.world.runtime}/lib/python3.14/encodings/__init__.py"
     if change != "network":
         changes["app_modules"] = modules
     run = setup.runner(app=setup.observation(True, **changes))
@@ -375,3 +386,27 @@ def test_probe_code_runs_inside_the_real_sandbox(tmp_path: Path) -> None:
     result = _sandboxed(tmp_path, ["-I", "-B", "-c", so.OBSERVE])
     assert result.returncode == 0, result.stderr
     assert so.parse_observation(result.stdout, app=False)["flags"] == so.EXPECTED_FLAGS
+
+
+def test_a_verifier_changed_during_the_observation_fails(setup: Setup,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    def swap(index: int) -> None:
+        if index == 3:
+            monkeypatch.setattr(ra, "verifier_hashes", lambda: {
+                "cutover_readiness_sha256": "0" * 64, "runtime_attestation_sha256": "0" * 64})
+
+    checks = setup.observe(setup.runner(side_effect=swap))
+    assert statuses(checks)["toctou"] == "FAIL"
+
+
+def test_main_uses_the_account_home_not_the_environment(setup: Setup,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    # F5: $HOME is the caller's; the sandbox must deny the account's real home.
+    seen: list[Path] = []
+    monkeypatch.setattr(ra, "verify", lambda *a, **k: setup.bootstrap)
+    monkeypatch.setattr(so, "observe_startup",
+                        lambda b, python, home, canary, work: seen.append(home) or [])
+    monkeypatch.setenv("HOME", "/tmp/not-the-account-home")
+    so.main(["--manifest", "m", "--python", setup.python, "--home-canary", str(setup.canary),
+             "--work", str(setup.work)])
+    assert seen == [ra.account_home()]
