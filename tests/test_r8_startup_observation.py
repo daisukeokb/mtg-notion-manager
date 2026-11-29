@@ -248,6 +248,9 @@ def test_startup_mismatches_fail(setup: Setup, change: str) -> None:
     if change in ("synced_import", "repo_import"):
         failed = [c for c in checks if c.name == "startup_observation"][0]
         assert "synced folder or the repository" in failed.detail
+    if change in ("nul_origin", "relative_origin"):
+        failed = [c for c in checks if c.name == "startup_observation"][0]
+        assert "not an absolute path" in failed.detail
     assert "application_observation" not in statuses(checks)
 
 
