@@ -611,7 +611,8 @@ def _timestamp(value: Any) -> datetime.datetime:
     return parsed.replace(tzinfo=datetime.timezone.utc)
 
 
-def check_gate_report(provenance: dict[str, Any], created_at: str, runtime_root: str) -> Check:
+def check_gate_report(provenance: dict[str, Any], created_at: str, runtime_root: str,
+                      source_commit: str | None = None) -> Check:
     """PASS: the manifest names the archive verified by the Cutover Safety Gate and a report
     of a gate run (pinned by sha256) with every gate and the rollback precondition PASS, made
     by the gate script of this checkout, that finished before the manifest was generated and
@@ -641,17 +642,30 @@ def check_gate_report(provenance: dict[str, Any], created_at: str, runtime_root:
         metadata, gates = report["metadata"], report["gates"]
         recorded_archive = metadata["archive"]["sha256"]
         statuses = [(g["gate"], g["status"]) for g in gates]
+        resolved = [g.get("evidence", {}).get("executable_prefix_base") for g in gates
+                    if g["gate"] == "5"]
+        gate_commit = metadata.get("commit")
         rollback = report["rollback_readiness"]["status"]
         finished = _timestamp(metadata["finished_at"])
         created = _timestamp(created_at)
         script = metadata["script_sha256"]
-    except (KeyError, TypeError, Rejected) as exc:
+    except (KeyError, TypeError, AttributeError, Rejected) as exc:
         return Check("provenance", FAIL, f"gate report is incomplete: {exc}")
     if recorded_archive != archive:
         return Check("provenance", FAIL, "gate report verified another archive")
     if [gate for gate, _ in statuses] != list(GATE_IDS) or \
             any(status != PASS for _, status in statuses) or rollback != PASS:
         return Check("provenance", FAIL, "gate report does not record every gate PASS")
+    # Gate 5 records the base prefix its venv resolved to: the runtime the gate verified,
+    # whatever $HOME the gate ran with. It must be the manifest's runtime.
+    if len(resolved) != 1 or not isinstance(resolved[0], list) or len(resolved[0]) != 3 or \
+            not isinstance(resolved[0][2], str) or \
+            os.path.realpath(resolved[0][2]) != runtime_root:
+        return Check("provenance", FAIL, "the gate run did not verify the manifest's runtime "
+                                         "(gate 5 base prefix)")
+    if source_commit is not None and gate_commit != source_commit:
+        return Check("provenance", FAIL, "the gate run was made at another commit than the "
+                                         "source commit")
     try:
         gate_script = file_sha256(GATE_SCRIPT)
     except Rejected as exc:
@@ -826,7 +840,8 @@ def generate(runtime_root: Path, venv: Path, wheel: Path, source_commit: str,
             parse_lock(lock_text), WHEEL_NAME.match(wheel.name).group(1), pinned_pip_version())
     except Rejected as exc:
         problems.append(str(exc))
-    checks = [check_gate_report(manifest["provenance"], created, runtime_text)] + \
+    checks = [check_gate_report(manifest["provenance"], created, runtime_text,
+                                source_commit)] + \
         static_checks(manifest, lock_text)
     if all(c.status == PASS for c in checks):
         checks += cr.check_startup_paths(runtime_root, venv, [runtime_root, venv], major_minor)[0]
@@ -918,7 +933,7 @@ def verify(manifest_path: Path, expected_manifest_sha256: str | None, requested_
     if checks[-1].status != PASS:
         return BootstrapResult(cr.overall(checks), checks)
     checks.append(check_gate_report(manifest["provenance"], manifest["created_at"],
-                                    manifest["runtime_root"]))
+                                    manifest["runtime_root"], manifest["build"]["source_commit"]))
 
     runtime, venv = Path(manifest["runtime_root"]), Path(manifest["venv"])
     expected_python = venv / manifest["interpreter"]["path"]

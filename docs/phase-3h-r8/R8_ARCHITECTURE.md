@@ -58,7 +58,7 @@ R7のコードへの変更は2点だけ。
 - **wheel ↔ venv**: `wheel_files` の各fileが、venvのsite-packagesのfileとsha256で一致すること。projectのdirectoryにwheel以外のfileがあればFAIL。
 - **所有関係**(独立監査F3で追加): site-packagesの全fileが、いずれかのdistributionの `RECORD` に載り、`RECORD` のsha256と一致すること。どのdistributionにも属さないfile(任意importに拾われうる迷い込みのmodule、依存のdirectoryへの追加)、source無しの `.pyc`・`.pyo` はFAIL。実際のpipの `RECORD` と両立することを、開発venvの読み取りで確認した(compiled cache以外の不一致0件)。
 - **lock ↔ venv**: 現在のcheckoutのlockのsha256が `lock_sha256` と一致し、site-packagesの `*.dist-info` が `build.distributions` と完全に一致すること。
-- **gate report ↔ runtime**(独立監査F1で追加): manifestの `runtime_root` は、Cutover Safety Gateが検証するruntime(`verify_cutover_gate.py` の `RUNTIME_DIR` / `ARCHIVE_ROOT`。account(password database)のhomeから算出。testで一致を確認)そのものであること。別の場所の複製は、gateのPASSを引き継げない。
+- **gate report ↔ runtime**(独立監査F1で追加): manifestの `runtime_root` は、Cutover Safety Gateが検証するruntime(`verify_cutover_gate.py` の `RUNTIME_DIR` / `ARCHIVE_ROOT`。account(password database)のhomeから算出。testで一致を確認)そのものであること。別の場所の複製は、gateのPASSを引き継げない。gateの `RUNTIME_DIR` はgate実行時の `$HOME` から決まるため、gate 5が記録した、gateのvenvが実際に解決した `base_prefix` もmanifestの `runtime_root` と一致することを確認する(第2回独立監査minor 1)。gate reportの `metadata.commit` は `source_commit` と一致すること。
 - **gate report ↔ archive**: reportのsha256が一致し、全gate(`step0`〜`8`)とrollback前提がPASS、archiveが検証済みのもの、reportを作ったgate scriptのsha256がこのcheckoutのものと一致し、manifestの生成がgate終了後0〜3600秒以内であること。attestationそのもの(gate 3)はgateの結果で、ここでは記録の完全性と整合だけを確認する。
 - **verifier**: 実行中の検証器2fileのsha256が、manifestに記録したものと一致すること。検証器が同期フォルダ・リポジトリの外の場所から実行されること。
 
@@ -85,7 +85,7 @@ R7のコードへの変更は2点だけ。
 - sandbox(`sandbox-exec`): network禁止、書き込み禁止(`/dev/null` を除く)、HOME以下の読み取りは、runtime・venv・空のwork directoryを除いて禁止。HOMEは `$HOME` ではなくaccountのhome(password database)を使う(F5)。同期フォルダ内・リポジトリ内のcodeは読み込めない。HOMEの外(`/tmp`・`/opt` 等)のdataは読めるが、そこからのmoduleの読み込みは出所の検査でFAILになる。
 - 先にprobe(network接続、work directoryへの書き込み、HOME以下のcanary fileの読み取り)ですべて拒否されることを確認する。`sandbox-exec` が無い、またはprobeが隔離を示さない場合はBLOCKEDで、interpreterを起動しない。`-I` と空の環境変数だけを隔離とはみなさない。
 - 環境変数は `HOME`(work directory)・`PATH=/usr/bin:/bin`・`LC_ALL=C`・`PYTHON_DOTENV_DISABLED=1` だけ。
-- 比較(完全一致): `sys.path` と導出値(`expected_sys_path`)、`sys.flags`(isolated・ignore_environment・no_user_site・dont_write_bytecode・safe_pathが1、no_siteが0 等)、`sys.executable`・`sys.prefix`・`sys.base_prefix`・`sys.exec_prefix`・`sys.base_exec_prefix`・version、本projectのmoduleはvenvの `mtg_notion_manager` packageからだけ(F4)、起動時のmodule(`sitecustomize`・`usercustomize` は不可。stdlibかbuilt-in・frozenだけ)、CLI moduleのimport後のmodule(stdlibかvenvのsite-packagesだけ、各fileがmanifestにあること。native extensionを含む)、import中のaudit event(socket・subprocess等が無いこと)。
+- 比較(完全一致): `sys.path` と導出値(`expected_sys_path`)、`sys.flags`(isolated・ignore_environment・no_user_site・dont_write_bytecode・safe_pathが1、no_siteが0 等)、`sys.executable`・`sys.prefix`・`sys.base_prefix`・`sys.exec_prefix`・`sys.base_exec_prefix`・version、本projectのmoduleはvenvの `mtg_notion_manager` packageのfileからだけ(file以外のorigin(`None`・frozen)も不可。F4、第2回監査minor 2)、起動時のmodule(`sitecustomize`・`usercustomize` は不可。stdlibかbuilt-in・frozenだけ)、CLI moduleのimport後のmodule(stdlibかvenvのsite-packagesだけ、各fileがmanifestにあること。native extensionを含む)、import中のaudit event(socket・subprocess等が無いこと)。
 - 出力が1行のobservationでない、JSONでない、keyが違う、終了コードが0でない場合はFAIL。観測後にtreeを再走査し、検証器のsha256も再確認して、変化があればFAIL。
 - 観測値は観測対象のprocessが出力する。改変されたinterpreterやapplication codeは偽の観測行を出せる(R8-5・R8-20)。観測は、hashで固定したtreeとの整合の確認で、証明ではない。
 

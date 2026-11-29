@@ -182,8 +182,11 @@ class World:
                                "script_sha256": hashlib.sha256(
                                    (REPO_ROOT / "scripts/verify_cutover_gate.py").read_bytes()
                                ).hexdigest(),
-                               "finished_at": finished.strftime("%Y-%m-%dT%H:%M:%S.%fZ")},
-                  "gates": [{"gate": g, "name": g, "status": "PASS"} for g in ra.GATE_IDS],
+                               "finished_at": finished.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                               "commit": COMMIT},
+                  "gates": [{"gate": g, "name": g, "status": "PASS", "evidence": {
+                      "executable_prefix_base": ["/v/bin/python", "/v", str(self.runtime)]}
+                      if g == "5" else {}} for g in ra.GATE_IDS],
                   "rollback_readiness": {"status": "PASS"}}
         for key, value in changes.items():
             report[key] = value
@@ -865,3 +868,44 @@ def test_the_verifier_at_its_real_location_passes_the_location_rule(
         pytest.skip("this checkout is in a synced folder (the verifier rule refuses it)")
     monkeypatch.setattr(ra, "VERIFIER_DIR", ra.HERE)
     assert ra.check_verifier(ra.verifier_hashes()).status == "PASS"
+
+
+def _report_with(world: World, gate5_base: str | None = None, commit: str = COMMIT) -> None:
+    report = json.loads(world.report.read_text())
+    report["metadata"]["commit"] = commit
+    for gate in report["gates"]:
+        if gate["gate"] == "5" and gate5_base is not None:
+            gate["evidence"]["executable_prefix_base"][2] = gate5_base
+    world.write_report(metadata=report["metadata"], gates=report["gates"])
+
+
+def test_a_gate_run_that_verified_another_runtime_fails(world: World) -> None:
+    # Second audit, minor 1: the gate's RUNTIME_DIR follows the gate's $HOME; gate 5 records
+    # which runtime its venv really resolved to.
+    _report_with(world, gate5_base=str(world.tmp / "elsewhere/python"))
+    with pytest.raises(cr.Rejected, match="gate 5 base prefix"):
+        world.generate()
+
+
+def test_a_gate_run_without_the_gate5_record_fails(world: World) -> None:
+    report = json.loads(world.report.read_text())
+    for gate in report["gates"]:
+        gate.pop("evidence", None)
+    world.write_report(metadata=report["metadata"], gates=report["gates"])
+    with pytest.raises(cr.Rejected, match="gate 5 base prefix"):
+        world.generate()
+
+
+@pytest.mark.parametrize("commit", ["2" * 40, None])
+def test_a_gate_run_at_another_commit_fails(world: World, commit: Any) -> None:
+    _report_with(world, commit=commit)
+    with pytest.raises(cr.Rejected, match="another commit"):
+        world.generate()
+
+
+@pytest.mark.parametrize("gates", [["5"], [None], [{"gate": "5", "status": "PASS",
+                                                    "evidence": "x"}]])
+def test_malformed_gate_entries_fail_closed(world: World, gates: list[Any]) -> None:
+    world.write_report(gates=gates)
+    with pytest.raises(cr.Rejected, match="provenance"):
+        world.generate()

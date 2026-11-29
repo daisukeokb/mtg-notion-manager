@@ -27,4 +27,6 @@ R7の登録簿(`docs/phase-3h-r7/R7_RESIDUAL_RISK_REGISTER.md`)のBlocker B-G1�
 | R8-19 | 同期フォルダの判定は名前による推定(Google Drive・iCloud・Dropbox・OneDrive・Box等、HOMEの `Desktop`・`Documents`)。未知の同期clientや、別の名前の同期先は検出できない | 独立監査F6 | minor | No | R8bで本番venvの場所を人が確認する(計画step 4) |
 | R8-20 | 観測値は観測対象のprocess(interpreterとapplication code)が出力する。改変されたcodeは偽の観測行を出して終了できる | 独立監査F8 | minor | No | 観測はhash固定とbootstrap PASSの後の整合確認で、証明ではないと明記 |
 | R8-21 | 観測後の再走査は内容の比較(identityは比較しない)。manifest・lockは再確認しない(検証器のsha256は再確認する) | 独立監査F9 | info | No | 観測の直前にbootstrapを同じprocessで実行する(`startup_observation.py` のCLI) |
+| R8-23 | 所有関係の検査は、`RECORD` がfileを主張していることと、そのhashだけを見る(どのdistributionのdirectoryかは問わない)。site-packagesの外(`bin/` 等)の `RECORD` の行は存在だけを確認する。`RECORD` 自体は生成時に固定(trust on first use) | 第2回独立監査info 3 | info | No | treeの完全な一覧とlockのhashで補う。CLIは `-m` で起動し `bin/` のscriptを使わない |
+| R8-24 | 検証時のsource commitとの結び付きは、検証器のcheckoutの `.git/HEAD` の文字列と、wheel = checkoutのfile。git objectの検証は、生成時に運用者が作るlistingを通じてだけ。`.git` がsymlinkのdirectoryでも受け付ける | 第2回独立監査info 4 | info | No | clean cloneの作成手順(R8b step 1)と、人による検証器のsha256の照合 |
 | R8-22 | 本番venvのbuilderは、pipのbootstrap後のversion確認を省いた(R5のbuilderにはある)。manifestの `distributions` の比較で検出される | 独立監査F10 | info | No | なし |

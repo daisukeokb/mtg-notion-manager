@@ -246,7 +246,8 @@ def test_startup_mismatches_fail(setup: Setup, change: str) -> None:
 
 
 @pytest.mark.parametrize("change", ["synced", "network", "not_imported", "native_unlisted",
-                                    "project_from_stdlib"])
+                                    "project_from_stdlib", "project_without_file",
+                                    "project_frozen"])
 def test_application_mismatches_fail(setup: Setup, change: str) -> None:
     base = setup.observation(True)
     modules = dict(base["app_modules"])
@@ -260,6 +261,10 @@ def test_application_mismatches_fail(setup: Setup, change: str) -> None:
         del modules["mtg_notion_manager.cli"]
     elif change == "native_unlisted":
         modules["lxml.etree"] = f"{setup.world.site}/lxml/etree.cpython-314-darwin.so"
+    elif change == "project_without_file":  # second audit, minor 2
+        modules["mtg_notion_manager.config"] = None
+    elif change == "project_frozen":
+        modules["mtg_notion_manager.cli"] = "frozen"
     else:  # F4: a listed file of the runtime posing as the project
         modules["mtg_notion_manager.config"] = \
             f"{setup.world.runtime}/lib/python3.14/encodings/__init__.py"

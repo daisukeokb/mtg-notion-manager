@@ -211,8 +211,10 @@ def compare_observation(manifest: dict[str, Any], python: str, data: dict[str, A
         problems += module_problems(data["app_modules"], [stdlib, site], listed, "application")
         package = site / ra.PROJECT
         for name, origin in sorted(data["app_modules"].items()):
-            if name.split(".")[0] == ra.PROJECT and origin not in NON_FILE_ORIGINS and not \
-                    cr._inside(Path(os.path.normpath(origin)), package):
+            # Every module of the project has a file in the package: none without one.
+            if name.split(".")[0] == ra.PROJECT and (origin in NON_FILE_ORIGINS or not
+                                                     cr._inside(Path(os.path.normpath(origin)),
+                                                                package)):
                 problems.append(f"application: {name} is not loaded from the venv's "
                                 f"{ra.PROJECT} package: {origin}")
         if "mtg_notion_manager.cli" not in data["app_modules"]:
