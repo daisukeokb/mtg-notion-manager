@@ -896,6 +896,43 @@ def test_a_gate_run_without_the_gate5_record_fails(world: World) -> None:
         world.generate()
 
 
+@pytest.mark.parametrize("form", ["relative", "dot_relative", "empty", "export_tilde", "nul"])
+def test_gate5_base_prefix_must_be_an_absolute_path(
+        world: World, monkeypatch: pytest.MonkeyPatch, form: str) -> None:
+    # Third audit, info (R8a verification closure): gate 5 records sys.base_prefix, which
+    # CPython always reports as an absolute path. A relative value can only come from a
+    # hand-made or exported report (--export-evidence writes "~/..."); it used to be resolved
+    # against the verifier's working directory, so the result depended on the cwd. Each case
+    # below picks a cwd that made the old check accept it. A NUL byte used to raise ValueError
+    # outside the check (a crash instead of FAIL).
+    values = {"relative": (world.runtime.parent, world.runtime.name),
+              "dot_relative": (world.runtime.parent, "./" + world.runtime.name),
+              "empty": (world.runtime, ""),
+              "export_tilde": (world.tmp, "~/" + ra.GATE_RUNTIME_RELATIVE),
+              "nul": (world.tmp, str(world.runtime) + "\0")}
+    cwd, value = values[form]
+    if form == "export_tilde":
+        (world.tmp / "~").symlink_to(world.tmp)
+    monkeypatch.chdir(cwd)
+    _report_with(world, gate5_base=value)
+    with pytest.raises(cr.Rejected, match="gate 5 base prefix"):
+        world.generate()
+
+
+@pytest.mark.parametrize("form", ["dotdot", "symlink"])
+def test_an_absolute_gate5_prefix_is_compared_resolved(world: World, form: str) -> None:
+    # Like the gate itself (gate 5 compares realpaths), an absolute prefix naming the same
+    # directory through ".." or a symlink is the same runtime.
+    if form == "dotdot":
+        value = str(world.runtime.parent / "x" / ".." / world.runtime.name)
+    else:
+        link = world.tmp / "runtime-link"
+        link.symlink_to(world.runtime)
+        value = str(link)
+    _report_with(world, gate5_base=value)
+    world.generate()
+
+
 @pytest.mark.parametrize("commit", ["2" * 40, None])
 def test_a_gate_run_at_another_commit_fails(world: World, commit: Any) -> None:
     _report_with(world, commit=commit)

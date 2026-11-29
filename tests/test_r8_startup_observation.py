@@ -196,7 +196,8 @@ def _path_with(setup: Setup, extra: str) -> list[str]:
     "sys_path_extra", "sys_path_reordered", "sys_path_missing", "flags", "prefix", "exec_prefix",
     "executable",
     "version", "startup_hook", "synced_import", "repo_import", "outside_import",
-    "unlisted_import", "site_import_at_startup", "network_event",
+    "unlisted_import", "site_import_at_startup", "network_event", "nul_origin",
+    "relative_origin",
 ])
 def test_startup_mismatches_fail(setup: Setup, change: str) -> None:
     runtime = setup.world.runtime
@@ -233,8 +234,13 @@ def test_startup_mismatches_fail(setup: Setup, change: str) -> None:
         modules["httpx"] = f"{setup.world.site}/httpx/__init__.py"
     elif change == "network_event":
         changes["events"] = ["socket.connect"]
+    elif change == "nul_origin":  # R8a verification closure: realpath used to raise
+        modules["evil"] = f"{runtime}/lib/python3.14/os.py\0"
+    elif change == "relative_origin":  # resolved against the verifier's cwd otherwise
+        modules["evil"] = "lib/python3.14/os.py"
     if change in ("startup_hook", "synced_import", "repo_import", "outside_import",
-                  "unlisted_import", "site_import_at_startup"):
+                  "unlisted_import", "site_import_at_startup", "nul_origin",
+                  "relative_origin"):
         changes["startup_modules"] = modules
     run = setup.runner(startup=setup.observation(False, **changes))
     checks = setup.observe(run)

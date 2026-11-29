@@ -170,6 +170,12 @@ def module_problems(modules: dict[str, str | None], allowed: list[Path],
             continue
         if origin in NON_FILE_ORIGINS:
             continue
+        # The observed process reports the origins: a relative one would be resolved against
+        # this process's cwd, and a NUL byte would make realpath raise.
+        if not os.path.isabs(origin) or "\0" in origin:
+            problems.append(f"{label}: {name} has an origin that is not an absolute path: "
+                            f"{origin!r}")
+            continue
         path = os.path.normpath(origin)
         if ra.synced(path) or ra.inside_repository(path):
             problems.append(f"{label}: {name} loaded from a synced folder or the repository: "

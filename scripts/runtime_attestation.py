@@ -657,10 +657,12 @@ def check_gate_report(provenance: dict[str, Any], created_at: str, runtime_root:
             any(status != PASS for _, status in statuses) or rollback != PASS:
         return Check("provenance", FAIL, "gate report does not record every gate PASS")
     # Gate 5 records the base prefix its venv resolved to: the runtime the gate verified,
-    # whatever $HOME the gate ran with. It must be the manifest's runtime.
+    # whatever $HOME the gate ran with. It must be the manifest's runtime. sys.base_prefix is
+    # always absolute: a relative value (a hand-made or exported report) would be resolved
+    # against this process's cwd, and a NUL byte would make realpath raise.
     if len(resolved) != 1 or not isinstance(resolved[0], list) or len(resolved[0]) != 3 or \
-            not isinstance(resolved[0][2], str) or \
-            os.path.realpath(resolved[0][2]) != runtime_root:
+            not isinstance(resolved[0][2], str) or not os.path.isabs(resolved[0][2]) or \
+            "\0" in resolved[0][2] or os.path.realpath(resolved[0][2]) != runtime_root:
         return Check("provenance", FAIL, "the gate run did not verify the manifest's runtime "
                                          "(gate 5 base prefix)")
     if source_commit is not None and gate_commit != source_commit:
