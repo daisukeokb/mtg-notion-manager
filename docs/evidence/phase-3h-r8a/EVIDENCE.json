@@ -162,6 +162,21 @@
           "source_commit=None skips the gate commit comparison (only reachable from tests; generate and verify always pass it)"
         ],
         "recorded_in": "verification closure 2026-11-29 (the round-3 result was previously reported only in the operating report and PR #53)"
+      },
+      {
+        "head": "8804009",
+        "verdict": "PASS",
+        "major": [],
+        "minor": [
+          "validate_manifest accepted a NUL in runtime_root/venv; with the manifest hash recorded, the tree walk raised ValueError (traceback, never PASS)",
+          "parse_observation did not type the events list items; non-string items raised TypeError in compare_observation (never PASS)"
+        ],
+        "info": [
+          "R8-13 said CI mypy covers src/ only (it also covers the generation workspace package)",
+          "test matrix section 4 sentences out of time order"
+        ],
+        "confirmed": "f1e63b1 guards correct; no change for absolute inputs; src/, tools/, .github/, ci/, pyproject.toml unchanged; four guard mutations killed; mypy counts 19/6/1/0 reproduced; no personal data or authorization claims",
+        "fixed_in": "4547990 (both minors), this commit (both info items)"
       }
     ],
     "self_found_after_round_1": "check_verifier applied the in-repository rule to the verifier, which always lives in its own checkout: every real verification would have failed (the tests replaced VERIFIER_DIR). Fixed in b703091 with a test at the real location",
@@ -215,7 +230,9 @@
     "commits": [
       "f1e63b1 (absolute-path and NUL guards: gate 5 prefix, observed module origins; 9 tests)",
       "4bddf1e (test asserts the refusal reason; closes mutant m49)",
-      "this commit (docs and evidence)"
+      "8804009 (docs and evidence; audited: PASS with 2 minor, 2 info)",
+      "4547990 (fixes for the round-4 minors: NUL in manifest paths, non-string observed events; 6 tests)",
+      "this commit (docs and evidence after the round-4 fixes)"
     ],
     "ci_feasibility": {
       "workflow": ".github/workflows/ci.yml (the only workflow; identical to origin/main at 157115d)",
@@ -237,7 +254,7 @@
     },
     "static_analysis": {
       "ci_scope": "mypy src and mypy tools/generation_workspace/generation_workspace only (ci.yml, ci/static_guard.py); scripts/ and tests/ unchecked",
-      "measured": "mypy 1.19.1 per file with the pyproject configuration (cache outside the repository): runtime_attestation.py 19, startup_observation.py 6, derive_runtime_lock.py 1, setup_production_venv.py 0; R7 baseline 4c8eeec: cutover_readiness.py 1, lock_dependencies.py 2 (same counts at 4bddf1e)",
+      "measured": "mypy 1.19.1 per file with the pyproject configuration (cache outside the repository): runtime_attestation.py 19, startup_observation.py 6, derive_runtime_lock.py 1, setup_production_venv.py 0; R7 baseline 4c8eeec: cutover_readiness.py 1, lock_dependencies.py 2 (same counts at 4bddf1e); re-measured at 4547990: runtime_attestation.py 19, startup_observation.py 6 (unchanged)",
       "classification": "all 26 false positives: 17 dynamic sibling loading (valid-type/attr-defined), 6 None narrowing mypy does not follow (guarded earlier), 2 dict-literal inference, 1 tomllib fallback",
       "not_changed": "type-check configuration and CI unchanged; bringing scripts into CI needs TYPE_CHECKING imports and annotations in 4 files plus a CI change (separate approval, R8-13)"
     },
@@ -265,22 +282,37 @@
       "known_timing_test": "did not fail in these runs; the earlier 58c05f0 failure stays recorded",
       "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
     },
-    "mutation": "55 mutants (the 50 of run 4, the gate-5 mutant re-targeted to the changed line, plus 5 for the new guards). At f1e63b1: 54 killed, 1 survived (m49: dropping only the absolute-path half of the origin guard; a relative origin still failed through the allowed-root check, so the guard itself was untested). 4bddf1e asserts the refusal reason; at 4bddf1e: 55 of 55 killed",
-    "preservation": "runtime 2278 c6256d404839bb5d, .venv-py314-r5 5409 8a1764c25fb0ec6a, .venv 3607 dc3867a1f022513a before the regressions and after both (identical to the 2026-11-18 reference)",
+    "mutation": "55 mutants (the 50 of run 4, the gate-5 mutant re-targeted to the changed line, plus 5 for the new guards). At f1e63b1: 54 killed, 1 survived (m49: dropping only the absolute-path half of the origin guard; a relative origin still failed through the allowed-root check, so the guard itself was untested). 4bddf1e asserts the refusal reason; at 4bddf1e: 55 of 55 killed. At 4547990: 57 mutants (the 55 plus one per round-4 guard), 57 of 57 killed",
+    "preservation": "runtime 2278 c6256d404839bb5d, .venv-py314-r5 5409 8a1764c25fb0ec6a, .venv 3607 dc3867a1f022513a before the regressions and after each of the three (f1e63b1, 4bddf1e, 4547990): identical to the 2026-11-18 reference",
     "r8b_readiness_read_only": {
       "locations": "planned clone, work directory and production venv under ~/.local/share/mtg-notion-manager: location_problems = [] for each (synced-folder detection is name-based, R8-19); none of them exists yet",
       "gate_runtime": "exists; not synced",
       "sandbox_exec": "/usr/bin/sandbox-exec present (macOS 26.3.1); sandbox integration tests with the development interpreter PASS; not used with the production interpreter",
-      "approved_commit_constraint": "must contain f1e63b1",
+      "approved_commit_constraint": "must contain f1e63b1 and 4547990",
       "open": "CI of the R8a head (R8-26), approved commit, manifest hash location (A-R8b-6), provenance acceptance (H2), A-R8b-1..8"
     },
     "governance_exceptions": [
       "one stray regress.sh invocation without its second argument aborted at argument parsing (set -u) before creating anything"
     ],
     "writes": {
-      "repository": "3 commits on the R8a branch",
+      "repository": "5 commits on the R8a branch",
       "notion": 0,
       "production_secrets_used": 0
-    }
+    },
+    "regression_4547990": {
+      "conditions": "clean clone without .env, env -i, no bytecode writes",
+      "started": "2026-11-29T12:06:23Z",
+      "finished": "2026-11-29T12:09:33Z",
+      "python_3_14": "2346 passed, 2 skipped",
+      "python_3_9": "2340 passed, 8 skipped",
+      "r7_tests": "260 passed",
+      "r8_tests": "229 passed",
+      "generation_workspace": "261 passed",
+      "ruff": "clean",
+      "mypy_src": "clean (43 source files)",
+      "known_timing_test": "did not fail in these runs; the earlier 58c05f0 failure stays recorded",
+      "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
+    },
+    "approved_commit_constraint_note": "the R8b approved commit must contain f1e63b1 and 4547990"
   }
 }
