@@ -156,6 +156,20 @@ def test_insufficient_isolation_blocks_the_observation(setup: Setup, probe: dict
     assert len(run.calls) == 1
 
 
+DEEP_JSON = "[" * 100000 + "]" * 100000
+
+
+def test_deeply_nested_probe_output_fails_without_a_crash(setup: Setup) -> None:
+    # Fifth audit, minor M-1: json.loads raises RecursionError, which is not a ValueError.
+    run = setup.runner(startup=so.MARKER + DEEP_JSON + "\n")
+    assert statuses(setup.observe(run))["startup_observation"] == "FAIL"
+
+    def deep_probe(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(argv, 0, DEEP_JSON, "")
+
+    assert statuses(setup.observe(deep_probe)) == {"isolation": "BLOCKED"}
+
+
 def test_a_write_that_got_through_blocks(setup: Setup) -> None:
     def leaky(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         (setup.work / "must-not-exist").write_text("x")

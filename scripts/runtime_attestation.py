@@ -634,7 +634,7 @@ def check_gate_report(provenance: dict[str, Any], created_at: str, runtime_root:
     try:
         pinned = cr.read_pinned(Path(report_path), cr.CONFIG_LIMIT * 64, keep=True)
         report = json.loads(pinned.data.decode("utf-8"))
-    except (Rejected, ValueError) as exc:
+    except (Rejected, ValueError, RecursionError) as exc:  # deeply nested JSON: RecursionError
         return Check("provenance", FAIL, f"gate report not readable: {exc}")
     if pinned.sha256 != provenance.get("gate_report_sha256"):
         return Check("provenance", FAIL, "gate report sha256 differs from the manifest")
@@ -927,7 +927,7 @@ def verify(manifest_path: Path, expected_manifest_sha256: str | None, requested_
         checks.append(Check("manifest_integrity", PASS, manifest_file.sha256))
     try:
         manifest = validate_manifest(json.loads(manifest_file.data.decode("utf-8")))
-    except (Rejected, ValueError) as exc:
+    except (Rejected, ValueError, RecursionError) as exc:
         return stop("manifest_schema", FAIL, str(exc) if isinstance(exc, Rejected)
                     else "manifest is not valid UTF-8 JSON")
     checks.append(Check("manifest_schema", PASS, MANIFEST_SCHEMA))

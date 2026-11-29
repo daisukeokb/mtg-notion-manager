@@ -380,6 +380,26 @@ def test_gate_report_changed_after_generation_fails(world: World) -> None:
     assert status(world.verify(digest), "provenance") == "FAIL"
 
 
+#: JSON nested deeper than the parser's recursion limit (fifth audit, minor M-1).
+DEEP_JSON = "[" * 100000 + "]" * 100000
+
+
+@pytest.mark.parametrize("where", ["manifest", "gate_report"])
+def test_deeply_nested_json_fails_without_a_crash(world: World, where: str) -> None:
+    # json.loads raises RecursionError (not a ValueError) on deeply nested input: it used to
+    # escape as a traceback instead of FAIL. (direct_url.json is read with a 64 KiB limit,
+    # too small for that depth.)
+    if where == "manifest":
+        world.manifest_path.write_text(DEEP_JSON)
+        digest = hashlib.sha256(world.manifest_path.read_bytes()).hexdigest()
+        assert status(world.verify(digest), "manifest_schema") == "FAIL"
+        return
+    world.report.unlink()
+    world.report.write_text(DEEP_JSON)
+    with pytest.raises(cr.Rejected, match="gate report not readable"):
+        world.generate()
+
+
 def test_missing_provenance_is_unverified() -> None:
     check = ra.check_gate_report({"archive_sha256": None, "gate_report": None,
                                   "gate_report_sha256": None}, "2026-01-01T00:00:00.000000Z",
