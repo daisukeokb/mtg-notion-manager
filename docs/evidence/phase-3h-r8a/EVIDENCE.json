@@ -1,0 +1,65 @@
+{
+  "phase": "3H-R8a Runtime Attestation: Implementation & Synthetic Verification",
+  "status_at_recording": "implementation and synthetic tests complete; real-runtime attestation NOT performed (R8b, separate approval). G2 UNVERIFIED, G7 FAIL, G10 BLOCKED unchanged; R7 = BLOCKED / NOT_READY. MERGE NOT AUTHORIZED; PRODUCTION CUTOVER NOT AUTHORIZED",
+  "authorization": "the R8a v1.1 directive (code, docs, synthetic tests, audit, stacked PR); no real production venv, no gate run on the real runtime, no production interpreter start",
+  "branch": "feature/phase-3h-r8a-runtime-attestation",
+  "base": "4c8eeec017413aac82ae286ecd9f49df5c798211 (R7 head, PR #52 OPEN, not merged; stacked PR targets the R7 branch)",
+  "verified_commit": "58c05f0cc861a3b1ff292731a3185275ca7fd7d7",
+  "recorded_in": "the commit that adds this file; it changes docs/evidence/phase-3h-r8a/ only",
+  "commits": ["4e7d1ed (code and tests)", "2556bc6 (tests closing three mutation survivors)", "58c05f0 (docs)"],
+  "change_scope": "git diff 4c8eeec 58c05f0: 16 files, 3637 insertions, 90 deletions; added: scripts/runtime_attestation.py, scripts/startup_observation.py, scripts/derive_runtime_lock.py, scripts/setup_production_venv.py, requirements/prod-lock.txt, tests/test_r8_*.py (4), docs/phase-3h-r8/*.md (5); modified: scripts/cutover_readiness.py (two blocks of verify_bootstrap moved into check_runtime_layout / check_startup_paths, behaviour unchanged), scripts/lock_dependencies.py (optional environment argument, default unchanged). Empty for src, .github, ci, conftest.py, pyproject.toml, requirements/ci-lock.txt, requirements/ci-pip-lock.txt, scripts/verify_cutover_gate.py, scripts/setup_local_venv.py and the three R7 test files",
+  "files_at_verified_commit": {
+    "scripts/cutover_readiness.py": "4eb259f8fffe5e807dc681866af449b3307b26d58d6db6ad6070ff424f17f2d6",
+    "scripts/runtime_attestation.py": "e2bfe4396ab80dd2635f6789a3e2f6149f650dddffa481906fdba85dac57ffad",
+    "scripts/startup_observation.py": "6442255f8895e02938813d45d040dcbcee8bbbaea9ab0d9d74125b9259b53f44",
+    "scripts/derive_runtime_lock.py": "3872ca1bb20593289e2bca5fc8557b7003a2b338f48c0c3343da0b27b60f3e5d",
+    "scripts/setup_production_venv.py": "43c83d7e520eab212c5b7dd7d365076df5fd69c673840656e77ad446970e9b70",
+    "scripts/lock_dependencies.py": "85eb805ce4fb5955075a030920f58c92ec4490b3051db4306e3f1b03280d2fff",
+    "requirements/prod-lock.txt": "d3abcff31b67a1cdfd84266f7aeb3b288091b8d9240aceba93c8d85837d8ed5e"
+  },
+  "runtime_only_lock": "19 distributions (6 direct runtime dependencies of pyproject.toml and 13 transitive), markers evaluated for CPython 3.14.10 / macOS arm64; every pin and hash line copied verbatim from requirements/ci-lock.txt (tested); derived offline from the METADATA of the 3.14 development venv (read only)",
+  "baseline_2026_11_23": {
+    "r7_head": "4c8eeec = local = remote = PR #52 head; PR #52 OPEN, not merged",
+    "origin_main": "09b651fd99295799871fc692448e27502cc3e948",
+    "settings_json_diff_sha256": "6bfe5dda4322e414b90dab6b30f481db06ef604fbab5eecf0fbabe86e1e08249 (content not displayed; unchanged at recording)"
+  },
+  "regression_at_verified_commit": {
+    "conditions": "git init + git fetch --depth=1 of the commit into a scratch clone (no .env), env -i HOME PATH=/usr/bin:/bin LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX=<scratch>, python -I -B -m pytest -p no:cacheprovider; ruff check --no-cache .; mypy --no-incremental --cache-dir=/dev/null src",
+    "started": "2026-11-27T03:09:26Z",
+    "finished": "2026-11-27T03:12:52Z",
+    "python_3_14": "2292 passed, 2 skipped (exit 0)",
+    "python_3_9": "1 failed, 2285 passed, 8 skipped (exit 1): tests/test_cli_error_contract.py::test_plan_title_updates_eligible_error_json_flag_unchanged; the outputs differ only in a report file name timestamped one second apart (121048 / 121049), the known timing-dependent test (R7 register, Timing tests). Recorded as failed",
+    "python_3_9_supplementary_rerun": "2026-11-27T03:13:06Z-03:15:32Z, same clone: 2286 passed, 8 skipped (exit 0). Supplementary; it does not replace the failed run",
+    "r7_tests": "260 passed (the three R7 test files, unchanged, Python 3.14)",
+    "r8_tests": "175 passed on Python 3.14 (tests/test_r8_*.py); on Python 3.9 four are skipped with a recorded reason (sys.flags.safe_path is 3.11+; installed versions differ from the lock)",
+    "generation_workspace": "261 passed",
+    "ruff": "clean",
+    "mypy_src": "clean (43 source files). scripts/ are outside the CI mypy scope, as in R7 (R8-13)",
+    "skips_python_3_14": ["test_network_isolation_guard.py:297 no repo-root .env in this environment", "test_single_card_title_update.py:644 no local real manifest"],
+    "not_run_locally": "Layer B container tests and red checks (no Docker on the host); they run in CI"
+  },
+  "sandbox_integration": "on macOS, the real sandbox-exec denied network, writes and reads below a synthetic HOME for the test interpreter, and the probe code ran inside it (3 tests, not skipped locally); skipped on Linux CI (UNVERIFIED there)",
+  "dotenv_measurement": "12 tests on Python 3.14 and 3.9 with the installed python-dotenv and the real config.py copied into synthetic layouts: normal install searches upward from the package directory (not the working directory) for -m and console-script starts; python -c searches the working directory; an editable install finds the checkout's .env; a stray .env adds unset variables but does not replace set ones; PYTHON_DOTENV_DISABLED=1 stops every form",
+  "mutation_checks": "33 mutants in scratch copies outside the repository (R8 tests and the R7 bootstrap tests, Python 3.14). First run at 4e7d1ed: 30 killed, 3 survived (.pth refusal masked by the R7 path rule; lock sha256 comparison masked by the distribution comparison; synced-import reason masked by the allowed-roots rule). Tests added in 2556bc6; second run at 2556bc6: 33 of 33 killed. One earlier attempt failed to start (an abbreviated commit id cannot be fetched) and ran nothing",
+  "real_tree_read_only_checks": {
+    "what": "with /usr/bin/python3 -I -B, the committed walk_tree, is_native, macho_imports and native_problems on the real runtime and .venv-py314-r5 (reading only; no interpreter of the runtime run; no manifest written)",
+    "result": "247 native (Mach-O) files; load commands reference /usr/lib, /System/Library/Frameworks and @rpath only; native_problems: 0"
+  },
+  "preservation": {
+    "method": "snapshot (type, mode, size, mtime, sha256 of every entry, symlinks not followed) with the same tool as the R7 evidence-integrity closure, recreated byte for byte from its recorded source",
+    "reference_2026_11_18": {"runtime": "2278 c6256d404839bb5d", ".venv-py314-r5": "5409 8a1764c25fb0ec6a", ".venv": "3607 dc3867a1f022513a"},
+    "before_formal_regression_2026_11_27": "identical to the reference (all three)",
+    "after_formal_regression_2026_11_27T03_15_44Z": "identical to the reference (all three)",
+    "result": "unchanged from 2026-11-18 through every R8a development, mutation and test run. The 2026-11-18 snapshot files themselves were not kept (scratch storage was cleared); only their printed counts and hash prefixes are compared"
+  },
+  "governance_exceptions": [
+    {"id": "stray-write", "what": "one Write tool call aimed at a wrong path outside the repository failed (permission denied); nothing was created (checked)"},
+    {"id": "dev-copy-git", "what": "quick development runs in a copy without .git failed two git-dependent tests by design; the formal regression uses a git clone"},
+    {"id": "first-mutation-attempt", "what": "the first mutation run did not start (abbreviated commit id); re-run with the full id"},
+    {"id": "timing-flake", "what": "Python 3.9 formal run: 1 failure (known timing test); recorded as failed"},
+    {"id": "snapshot-files", "what": "the 2026-11-18 snapshot files were not available; the comparison uses the hash prefixes printed then"}
+  ],
+  "production_access": 0,
+  "production_secrets_used": 0,
+  "storage": "this public repository, docs/evidence/phase-3h-r8a/; no secrets, no environment values, no personal paths"
+}
