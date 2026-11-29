@@ -26,6 +26,12 @@
 | Secret leakage | 値が出ない | `test_secret_files_in_a_tree_appear_only_as_hashes`、`test_injected_environment_fails_without_showing_the_value`、`test_observation_environment_inherits_nothing` | 合成で検証 |
 | Insufficient isolation | BLOCKED(起動しない) | `test_no_start_without_the_sandbox`、`test_insufficient_isolation_blocks_the_observation`(4種)、`test_a_write_that_got_through_blocks`、`test_unsafe_observation_setups_block`、`test_no_interpreter_start_without_a_bootstrap_pass` | 合成で検証 |
 | Unknown native dependency | 拒否 | `test_native_dependencies`(10種)、`test_unparseable_native_binaries_fail`、`test_fat_binary_slices_are_all_checked` | 合成で検証。実runtimeと開発venvは読み取りで検査(問題0件) |
+| Gateが検証していないruntime(F1) | 拒否 | `test_a_runtime_other_than_the_gates_fails_provenance`、`test_gate_runtime_is_the_gate_scripts_runtime` | 合成で検証 |
+| 検証器のcheckoutとsource commit(F2) | 拒否 / FAIL | `test_the_verifier_checkout_must_be_the_source_commit`(4種)、`test_a_checkout_changed_after_approval_fails` | 合成で検証 |
+| 所有者の無いfile・source無しの `.pyc`(F3) | 拒否 | `test_files_no_distribution_owns_fail_generation`(3種)、`test_sourceless_pyc_fails_generation`、`test_a_file_that_differs_from_its_record_fails_generation`、`test_a_record_listing_a_missing_file_fails_generation` | 合成で検証。実際のpipのRECORDとの両立は開発venvの読み取りで確認 |
+| 本projectのmoduleのすり替え(F4) | FAIL | `test_application_mismatches_fail[project_from_stdlib]` | 合成で検証 |
+| sandboxのHOME(F5) | accountのhome | `test_main_uses_the_account_home_not_the_environment`、`test_the_account_home_does_not_come_from_the_environment` | 合成で検証 |
+| dyldのload command(F7) | 拒否 | `test_dyld_environment_load_command_is_refused`、`test_only_the_system_dynamic_linker_is_accepted` | 合成で検証 |
 | Gate記録の不備 | 拒否 / UNVERIFIED | `test_incomplete_gate_runs_fail_generation`、`test_stale_or_future_gate_run_fails`、`test_gate_report_from_another_script_fails`、`test_gate_report_changed_after_generation_fails`、`test_missing_provenance_is_unverified`、`test_gate_ids_equal_the_gate_script` | 合成で検証 |
 | 生成と承認の分離 | UNVERIFIED / 上書き拒否 | `test_a_generated_manifest_without_a_recorded_hash_is_unverified`、`test_manifest_is_written_once_owner_only`、`test_cli_generate_does_not_approve` | 合成で検証 |
 
@@ -39,7 +45,7 @@
 
 ## 4. Mutation tests
 
-scratchのcopy(リポジトリ外)で防御を1つずつ無効にし、R8のtestとR7のbootstrap testを実行した。33件。最初の実行で生存3件(`.pth` の拒否、lockのsha256比較、観測での同期フォルダの理由表示)を見つけ、testを3件追加して再実行し、全件killed。
+scratchのcopy(リポジトリ外)で防御を1つずつ無効にし、R8のtestとR7のbootstrap testを実行した。最初の33件で生存3件(`.pth` の拒否、lockのsha256比較、観測での同期フォルダの理由表示)を見つけ、testを3件追加して全件killed。独立監査の指摘(F1〜F7・F9)の修正後に、その防御の変異を加えて再実行した(件数と結果は `docs/evidence/phase-3h-r8a/EVIDENCE.json`)。
 
 ## 5. testできない項目(UNVERIFIED)
 

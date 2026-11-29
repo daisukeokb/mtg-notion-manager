@@ -855,3 +855,13 @@ def test_only_the_system_dynamic_linker_is_accepted(world: World, linker: str, o
     else:
         with pytest.raises(cr.Rejected, match="dynamic linker"):
             world.generate()
+
+
+def test_the_verifier_at_its_real_location_passes_the_location_rule(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Self-found defect: the verifier lives in its own checkout's scripts/, which the
+    # repository rule would always refuse; only the synced-folder rule applies to it.
+    if ra.synced(str(ra.HERE)):
+        pytest.skip("this checkout is in a synced folder (the verifier rule refuses it)")
+    monkeypatch.setattr(ra, "VERIFIER_DIR", ra.HERE)
+    assert ra.check_verifier(ra.verifier_hashes()).status == "PASS"

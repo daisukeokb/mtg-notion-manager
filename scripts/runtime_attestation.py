@@ -679,10 +679,10 @@ VERIFIER_DIR = HERE
 
 
 def check_verifier(recorded: dict[str, Any]) -> Check:
-    problems = location_problems("the verifier", str(VERIFIER_DIR))[:1]
-    if problems:
-        return Check("verifier", FAIL, f"{problems[0]}: run it from a clean clone outside "
-                                       "synced folders")
+    # Only the synced-folder rule: the verifier is always inside its own checkout.
+    if synced(str(VERIFIER_DIR)):
+        return Check("verifier", FAIL, "the verifier is in a synced folder: run it from a clean "
+                                       "clone outside synced folders")
     try:
         current = verifier_hashes()
     except Rejected as exc:

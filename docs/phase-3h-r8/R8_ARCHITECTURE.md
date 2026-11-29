@@ -54,8 +54,11 @@ R7のコードへの変更は2点だけ。
 対応付けの検査:
 
 - **source commit ↔ wheel**: wheelのpackage fileは、listingのfileと過不足なく一致し、各fileのgit blob idがlistingの値と一致すること。wheelに `mtg_notion_manager/` 以外のfileがあればFAIL。
+- **source commit ↔ 検証器のcheckout**(独立監査F2で追加): 検証器を実行するcheckoutの `.git/HEAD` が `source_commit`(detached HEAD)そのもので、wheelのpackage fileがそのcheckoutの `src/mtg_notion_manager` とbyte単位で過不足なく一致すること(生成時と検証時の両方)。listingは運用者が作るが、wheelはcheckoutにも結び付く。
 - **wheel ↔ venv**: `wheel_files` の各fileが、venvのsite-packagesのfileとsha256で一致すること。projectのdirectoryにwheel以外のfileがあればFAIL。
+- **所有関係**(独立監査F3で追加): site-packagesの全fileが、いずれかのdistributionの `RECORD` に載り、`RECORD` のsha256と一致すること。どのdistributionにも属さないfile(任意importに拾われうる迷い込みのmodule、依存のdirectoryへの追加)、source無しの `.pyc`・`.pyo` はFAIL。実際のpipの `RECORD` と両立することを、開発venvの読み取りで確認した(compiled cache以外の不一致0件)。
 - **lock ↔ venv**: 現在のcheckoutのlockのsha256が `lock_sha256` と一致し、site-packagesの `*.dist-info` が `build.distributions` と完全に一致すること。
+- **gate report ↔ runtime**(独立監査F1で追加): manifestの `runtime_root` は、Cutover Safety Gateが検証するruntime(`verify_cutover_gate.py` の `RUNTIME_DIR` / `ARCHIVE_ROOT`。account(password database)のhomeから算出。testで一致を確認)そのものであること。別の場所の複製は、gateのPASSを引き継げない。
 - **gate report ↔ archive**: reportのsha256が一致し、全gate(`step0`〜`8`)とrollback前提がPASS、archiveが検証済みのもの、reportを作ったgate scriptのsha256がこのcheckoutのものと一致し、manifestの生成がgate終了後0〜3600秒以内であること。attestationそのもの(gate 3)はgateの結果で、ここでは記録の完全性と整合だけを確認する。
 - **verifier**: 実行中の検証器2fileのsha256が、manifestに記録したものと一致すること。検証器が同期フォルダ・リポジトリの外の場所から実行されること。
 
@@ -70,7 +73,8 @@ R7のコードへの変更は2点だけ。
 ## 5. 検証器自身の信頼
 
 - 検証器(`cutover_readiness.py`・`runtime_attestation.py`・`startup_observation.py`)は、macOSのsystem Python(`/usr/bin/python3 -I -B`)で実行し、検査対象のinterpreterでは実行しない。
-- 実行するcopyは、承認済みcommitのclean cloneで、同期フォルダの外に置く(作業treeは同期フォルダ内にあり、同期で変更されうる)。検証器は自分の場所を確認し、同期フォルダ内・リポジトリ内ならFAILにする。
+- 実行するcopyは、承認済みcommitのclean cloneで、同期フォルダの外に置く(作業treeは同期フォルダ内にあり、同期で変更されうる)。検証器は自分の場所を確認し、同期フォルダ内ならFAILにする。cloneの `.git/HEAD` が `source_commit` であることも確認する(F2)。
+- 同期フォルダの判定は名前による推定(Google Drive・iCloud(CloudStorage、Mobile Documents)・Dropbox・OneDrive・Box等、HOMEの `Desktop`・`Documents`)で、未知の同期clientは検出できない(R8-19)。
 - 実行前に、人間が `git show <承認済みcommit>:scripts/<name> | shasum -a 256` と実行するfileのsha256を照合する。検証器の自己検査は「生成時から変わっていない」ことしか示さない。改変された検証器は自己検査を飛ばせるので、自分を保証できない。
 - mainへの変更にはreviewが技術的に強制されない(B-G1、G7 FAIL)。検証器の信頼は、この照合とB-G1の扱いに依存する。
 
@@ -78,15 +82,16 @@ R7のコードへの変更は2点だけ。
 
 `observe_startup()` は、schema 3のbootstrapがPASSした後にだけ、本番interpreterをsandbox内で起動する。
 
-- sandbox(`sandbox-exec`): network禁止、書き込み禁止(`/dev/null` を除く)、HOME以下の読み取りは、runtime・venv・空のwork directoryを除いて禁止。同期フォルダ内・リポジトリ内のcodeは読み込めない。
+- sandbox(`sandbox-exec`): network禁止、書き込み禁止(`/dev/null` を除く)、HOME以下の読み取りは、runtime・venv・空のwork directoryを除いて禁止。HOMEは `$HOME` ではなくaccountのhome(password database)を使う(F5)。同期フォルダ内・リポジトリ内のcodeは読み込めない。HOMEの外(`/tmp`・`/opt` 等)のdataは読めるが、そこからのmoduleの読み込みは出所の検査でFAILになる。
 - 先にprobe(network接続、work directoryへの書き込み、HOME以下のcanary fileの読み取り)ですべて拒否されることを確認する。`sandbox-exec` が無い、またはprobeが隔離を示さない場合はBLOCKEDで、interpreterを起動しない。`-I` と空の環境変数だけを隔離とはみなさない。
 - 環境変数は `HOME`(work directory)・`PATH=/usr/bin:/bin`・`LC_ALL=C`・`PYTHON_DOTENV_DISABLED=1` だけ。
-- 比較(完全一致): `sys.path` と導出値(`expected_sys_path`)、`sys.flags`(isolated・ignore_environment・no_user_site・dont_write_bytecode・safe_pathが1、no_siteが0 等)、`sys.executable`・`sys.prefix`・`sys.base_prefix`・`sys.exec_prefix`・version、起動時のmodule(`sitecustomize`・`usercustomize` は不可。stdlibかbuilt-in・frozenだけ)、CLI moduleのimport後のmodule(stdlibかvenvのsite-packagesだけ、各fileがmanifestにあること。native extensionを含む)、import中のaudit event(socket・subprocess等が無いこと)。
-- 出力が1行のobservationでない、JSONでない、keyが違う、終了コードが0でない場合はFAIL。観測後にtreeを再走査し、変化があればFAIL。
+- 比較(完全一致): `sys.path` と導出値(`expected_sys_path`)、`sys.flags`(isolated・ignore_environment・no_user_site・dont_write_bytecode・safe_pathが1、no_siteが0 等)、`sys.executable`・`sys.prefix`・`sys.base_prefix`・`sys.exec_prefix`・`sys.base_exec_prefix`・version、本projectのmoduleはvenvの `mtg_notion_manager` packageからだけ(F4)、起動時のmodule(`sitecustomize`・`usercustomize` は不可。stdlibかbuilt-in・frozenだけ)、CLI moduleのimport後のmodule(stdlibかvenvのsite-packagesだけ、各fileがmanifestにあること。native extensionを含む)、import中のaudit event(socket・subprocess等が無いこと)。
+- 出力が1行のobservationでない、JSONでない、keyが違う、終了コードが0でない場合はFAIL。観測後にtreeを再走査し、検証器のsha256も再確認して、変化があればFAIL。
+- 観測値は観測対象のprocessが出力する。改変されたinterpreterやapplication codeは偽の観測行を出せる(R8-5・R8-20)。観測は、hashで固定したtreeとの整合の確認で、証明ではない。
 
 ## 7. Native依存関係
 
-venvとruntimeの全fileのうちMach-Oのもの(fatを含む)のload command(`LC_LOAD_DYLIB` 等と `LC_RPATH`)を、読み込まずに解析する。読み込めるのは、署名されたsystemのlibrary(`/usr/lib/`・`/System/Library/`)か、`@loader_path`・`@executable_path`・`@rpath` を解決した結果がmanifestに載っているfileだけ。rpathがtreeの外を指す、解決できない、解析できない場合はFAIL。R8aでは実runtimeと `.venv-py314-r5` を読み取りだけで検査し、native file 247件で問題0件だった(`docs/evidence/phase-3h-r8a/EVIDENCE.json`)。
+venvとruntimeの全fileのうちMach-Oのもの(fatを含む)のload command(`LC_LOAD_DYLIB` 等と `LC_RPATH`)を、読み込まずに解析する。読み込めるのは、署名されたsystemのlibrary(`/usr/lib/`・`/System/Library/`)か、`@loader_path`・`@executable_path`・`@rpath` を解決した結果がmanifestに載っているfileだけ。rpathがtreeの外を指す、解決できない、解析できない場合はFAIL。`LC_DYLD_ENVIRONMENT`(dyldの環境変数を埋め込むcommand)はFAIL、`LC_LOAD_DYLINKER` は `/usr/lib/dyld` だけ(F7)。R8aでは実runtimeと `.venv-py314-r5` を読み取りだけで検査し、native file 247件で問題0件だった(F7の修正後も0件。`docs/evidence/phase-3h-r8a/EVIDENCE.json`)。
 
 ## 8. python-dotenvの探索(実測)
 

@@ -12,7 +12,7 @@ R7の登録簿(`docs/phase-3h-r7/R7_RESIDUAL_RISK_REGISTER.md`)のBlocker B-G1�
 | R8-4 | `sandbox-exec` はAppleが非推奨とする仕組み | R7から継続 | minor | No | 使えなくなればBLOCKED(fail closed)。代替の検討 |
 | R8-5 | 観測値は観測対象のinterpreter自身が報告する(改変されたinterpreterは偽れる) | 設計上 | minor | No | interpreterのhash固定(manifest)とgate 4の検証が前提。観測は整合の確認で、証明ではない |
 | R8-6 | 依存distributionのfile内容は、manifest生成時に固定する(install時の `--require-hashes` がPyPIのhashとの対応を担う。installed fileはwheelのbyte列そのものではない) | 設計上 | minor | No | builderの実行記録(lockのhash)を承認記録に残す |
-| R8-7 | native依存の検査は、load commandの名前の解決だけ。code署名、`dlopen` による動的な読み込み、`LC_LOAD_DYLINKER` は対象外 | Mach-O検査の範囲 | minor | No | 観測でnative extensionの出所を確認(import時のもの)。範囲外は記録 |
+| R8-7 | native依存の検査は、load commandの名前の解決、`LC_DYLD_ENVIRONMENT` の拒否、`LC_LOAD_DYLINKER` の固定(独立監査F7の修正)まで。code署名、`dlopen` による動的な読み込みは対象外 | Mach-O検査の範囲 | minor | No | 観測でnative extensionの出所を確認(import時のもの)。範囲外は記録 |
 | R8-8 | gate reportは利用者のpathを含むためcommitしない。manifestは絶対pathでそれを参照する | 設計上 | info | No | 証跡にはgateの `--export-evidence`(匿名化)を使う |
 | R8-9 | Python 3.9では4件をskip(`sys.flags.safe_path`、lockと異なるversion) | 実測 | info | No | 本番は3.14。3.14では全件実行 |
 | R8-10 | sandboxの結合testはmacOSだけ。CI(Linux)ではskip | 実測 | minor | No | macOSのローカル実行の結果を証跡にする |
@@ -24,3 +24,7 @@ R7の登録簿(`docs/phase-3h-r7/R7_RESIDUAL_RISK_REGISTER.md`)のBlocker B-G1�
 | R8-16 | wheelのdist-info(METADATA等)はsource commitに結び付かない。wheelのbuildの再現性は未確認 | 設計上 | minor | No | METADATAはinstall済みfileとwheelのhash一致だけを確認 |
 | R8-17 | 観測のcanary(HOME以下の既存file)の選び方は運用者に依存する | 設計上 | info | No | R8bの手順で、canaryの条件(HOME以下、rootの外、通常file)を検査する(実装済み) |
 | R8-18 | R8aの作業中、誤ったpath(リポジトリの外)へのWrite 1件が権限不足で失敗した。何も作成されていないことを確認した | governance exception | info | No | なし |
+| R8-19 | 同期フォルダの判定は名前による推定(Google Drive・iCloud・Dropbox・OneDrive・Box等、HOMEの `Desktop`・`Documents`)。未知の同期clientや、別の名前の同期先は検出できない | 独立監査F6 | minor | No | R8bで本番venvの場所を人が確認する(計画step 4) |
+| R8-20 | 観測値は観測対象のprocess(interpreterとapplication code)が出力する。改変されたcodeは偽の観測行を出して終了できる | 独立監査F8 | minor | No | 観測はhash固定とbootstrap PASSの後の整合確認で、証明ではないと明記 |
+| R8-21 | 観測後の再走査は内容の比較(identityは比較しない)。manifest・lockは再確認しない(検証器のsha256は再確認する) | 独立監査F9 | info | No | 観測の直前にbootstrapを同じprocessで実行する(`startup_observation.py` のCLI) |
+| R8-22 | 本番venvのbuilderは、pipのbootstrap後のversion確認を省いた(R5のbuilderにはある)。manifestの `distributions` の比較で検出される | 独立監査F10 | info | No | なし |
