@@ -287,8 +287,13 @@ def test_application_mismatches_fail(setup: Setup, change: str) -> None:
     "", "not an observation\n", so.MARKER + "{not json\n",
     so.MARKER + json.dumps({"sys_path": []}) + "\n",
     "noise\n" + so.MARKER + json.dumps({}) + "\n",
+    "events_not_strings", "events_mixed",
 ])
 def test_malformed_probe_output_fails(setup: Setup, text: str) -> None:
+    # Fourth audit, minor 2: non-string events used to raise TypeError (a crash, not FAIL).
+    if text in ("events_not_strings", "events_mixed"):
+        events = [{}] if text == "events_not_strings" else [1, "a"]
+        text = so.MARKER + json.dumps(setup.observation(False, events=events)) + "\n"
     run = setup.runner(startup=text)
     assert statuses(setup.observe(run))["startup_observation"] == "FAIL"
 

@@ -724,7 +724,7 @@ def validate_manifest(manifest: Any) -> dict[str, Any]:
     for key in ("runtime_root", "venv"):
         value = manifest[key]
         if not isinstance(value, str) or not os.path.isabs(value) \
-                or value != os.path.normpath(value) or "//" in value:
+                or value != os.path.normpath(value) or "//" in value or "\0" in value:
             raise Rejected(f"manifest {key} must be a normalized absolute path")
     interpreter = manifest["interpreter"]
     if not (isinstance(interpreter, dict) and set(interpreter) == {"path", "sha256"}

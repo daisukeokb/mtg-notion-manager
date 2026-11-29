@@ -305,12 +305,24 @@ def test_edited_manifest_fails_against_the_recorded_hash(world: World) -> None:
 
 @pytest.mark.parametrize("key, value", [
     ("venv", "/tmp/../tmp/x"), ("venv", "relative/x"), ("schema", "mtg-notion-manager/2"),
-    ("extra", 1)])
+    ("extra", 1), ("runtime_root", "/tmp/x\0"), ("venv", "/tmp/x\0")])
 def test_manifest_schema_is_strict(world: World, key: str, value: Any) -> None:
     data = world.generate()
     data[key] = value
     with pytest.raises(cr.Rejected):
         ra.validate_manifest(data)
+
+
+@pytest.mark.parametrize("key", ["runtime_root", "venv"])
+def test_a_nul_in_an_approved_manifest_path_fails_without_a_crash(world: World, key: str) -> None:
+    # Fourth audit, minor 1: a NUL byte in runtime_root passed the schema, and the tree walk
+    # raised ValueError (a traceback instead of FAIL) even with the manifest's hash recorded.
+    data = world.generate()
+    data[key] = data[key] + "\0"
+    world.manifest_path.write_text(json.dumps(data))
+    digest = hashlib.sha256(world.manifest_path.read_bytes()).hexdigest()
+    result = world.verify(digest)
+    assert result.status == "FAIL" and status(result, "manifest_schema") == "FAIL"
 
 
 def test_verifier_changed_since_generation_fails(world: World,

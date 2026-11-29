@@ -151,7 +151,8 @@ def parse_observation(stdout: str, app: bool) -> dict[str, Any]:
     if not isinstance(data, dict) or set(data) != keys:
         raise cr.Rejected("malformed probe output: unexpected keys")
     if not (isinstance(data["sys_path"], list) and all(isinstance(p, str) for p in data["sys_path"])
-            and isinstance(data["flags"], dict) and isinstance(data["events"], list)):
+            and isinstance(data["flags"], dict) and isinstance(data["events"], list)
+            and all(isinstance(e, str) for e in data["events"])):
         raise cr.Rejected("malformed probe output: unexpected types")
     for key in ("startup_modules", "app_modules") if app else ("startup_modules",):
         table = data[key]
