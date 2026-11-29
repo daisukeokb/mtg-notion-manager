@@ -177,6 +177,19 @@
         ],
         "confirmed": "f1e63b1 guards correct; no change for absolute inputs; src/, tools/, .github/, ci/, pyproject.toml unchanged; four guard mutations killed; mypy counts 19/6/1/0 reproduced; no personal data or authorization claims",
         "fixed_in": "4547990 (both minors), this commit (both info items)"
+      },
+      {
+        "head": "a68d35a",
+        "verdict": "PASS",
+        "major": [],
+        "minor": [
+          "M-1 json.loads raises RecursionError (not ValueError) on deeply nested input: uncaught for the gate report, the manifest (even with its hash approved), the observation line and the isolation probe output (traceback, never PASS)"
+        ],
+        "info": [
+          "mutation and full regression figures self-reported (not re-run by the auditor)"
+        ],
+        "confirmed": "both round-4 fixes correct and minimal; the 6 new tests fail without them; src/, tools/, .github/, ci/, pyproject.toml, requirements/ unchanged over 157115d..a68d35a; R8 229 and R7 260 passed in the auditor's clone",
+        "fixed_in": "ab3f69e (4 sites); direct_url.json not changed (its 64 KiB read limit is below the depth: measured 50000 levels parse, 100000 raise, 64 KiB allows at most 32768); R7 cutover_readiness.py sites recorded as R8-27"
       }
     ],
     "self_found_after_round_1": "check_verifier applied the in-repository rule to the verifier, which always lives in its own checkout: every real verification would have failed (the tests replaced VERIFIER_DIR). Fixed in b703091 with a test at the real location",
@@ -232,7 +245,9 @@
       "4bddf1e (test asserts the refusal reason; closes mutant m49)",
       "8804009 (docs and evidence; audited: PASS with 2 minor, 2 info)",
       "4547990 (fixes for the round-4 minors: NUL in manifest paths, non-string observed events; 6 tests)",
-      "this commit (docs and evidence after the round-4 fixes)"
+      "a68d35a (docs and evidence after the round-4 fixes; audited: PASS with 1 minor)",
+      "ab3f69e (fix for the round-5 minor: RecursionError on deeply nested JSON at 4 sites; 3 tests)",
+      "this commit (docs and evidence after the round-5 fix)"
     ],
     "ci_feasibility": {
       "workflow": ".github/workflows/ci.yml (the only workflow; identical to origin/main at 157115d)",
@@ -282,20 +297,21 @@
       "known_timing_test": "did not fail in these runs; the earlier 58c05f0 failure stays recorded",
       "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
     },
-    "mutation": "55 mutants (the 50 of run 4, the gate-5 mutant re-targeted to the changed line, plus 5 for the new guards). At f1e63b1: 54 killed, 1 survived (m49: dropping only the absolute-path half of the origin guard; a relative origin still failed through the allowed-root check, so the guard itself was untested). 4bddf1e asserts the refusal reason; at 4bddf1e: 55 of 55 killed. At 4547990: 57 mutants (the 55 plus one per round-4 guard), 57 of 57 killed",
-    "preservation": "runtime 2278 c6256d404839bb5d, .venv-py314-r5 5409 8a1764c25fb0ec6a, .venv 3607 dc3867a1f022513a before the regressions and after each of the three (f1e63b1, 4bddf1e, 4547990): identical to the 2026-11-18 reference",
+    "mutation": "55 mutants (the 50 of run 4, the gate-5 mutant re-targeted to the changed line, plus 5 for the new guards). At f1e63b1: 54 killed, 1 survived (m49: dropping only the absolute-path half of the origin guard; a relative origin still failed through the allowed-root check, so the guard itself was untested). 4bddf1e asserts the refusal reason; at 4bddf1e: 55 of 55 killed. At 4547990: 57 mutants (the 55 plus one per round-4 guard), 57 of 57 killed. At ab3f69e: 61 mutants (the 57 plus one per RecursionError site), 61 of 61 killed",
+    "preservation": "runtime 2278 c6256d404839bb5d, .venv-py314-r5 5409 8a1764c25fb0ec6a, .venv 3607 dc3867a1f022513a before the regressions and after each of the four (f1e63b1, 4bddf1e, 4547990, ab3f69e): identical to the 2026-11-18 reference",
     "r8b_readiness_read_only": {
       "locations": "planned clone, work directory and production venv under ~/.local/share/mtg-notion-manager: location_problems = [] for each (synced-folder detection is name-based, R8-19); none of them exists yet",
       "gate_runtime": "exists; not synced",
       "sandbox_exec": "/usr/bin/sandbox-exec present (macOS 26.3.1); sandbox integration tests with the development interpreter PASS; not used with the production interpreter",
-      "approved_commit_constraint": "must contain f1e63b1 and 4547990",
+      "approved_commit_constraint": "must contain f1e63b1, 4547990 and ab3f69e",
       "open": "CI of the R8a head (R8-26), approved commit, manifest hash location (A-R8b-6), provenance acceptance (H2), A-R8b-1..8"
     },
     "governance_exceptions": [
-      "one stray regress.sh invocation without its second argument aborted at argument parsing (set -u) before creating anything"
+      "one stray regress.sh invocation without its second argument aborted at argument parsing (set -u) before creating anything",
+      "a temporary pathspec-limited git stash of the two scripts (to run the new tests without the fix) was popped right away; .claude/settings.json was not included (diff sha256 unchanged) and the stash list is empty"
     ],
     "writes": {
-      "repository": "5 commits on the R8a branch",
+      "repository": "7 commits on the R8a branch",
       "notion": 0,
       "production_secrets_used": 0
     },
@@ -313,6 +329,20 @@
       "known_timing_test": "did not fail in these runs; the earlier 58c05f0 failure stays recorded",
       "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
     },
-    "approved_commit_constraint_note": "the R8b approved commit must contain f1e63b1 and 4547990"
+    "approved_commit_constraint_note": "the R8b approved commit must contain f1e63b1, 4547990 and ab3f69e",
+    "regression_ab3f69e": {
+      "conditions": "clean clone without .env, env -i, no bytecode writes",
+      "started": "2026-11-29T12:31:11Z",
+      "finished": "2026-11-29T12:34:01Z",
+      "python_3_14": "2349 passed, 2 skipped",
+      "python_3_9": "2343 passed, 8 skipped",
+      "r7_tests": "260 passed",
+      "r8_tests": "232 passed",
+      "generation_workspace": "261 passed",
+      "ruff": "clean",
+      "mypy_src": "clean (43 source files)",
+      "known_timing_test": "did not fail in these runs; the earlier 58c05f0 failure stays recorded",
+      "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
+    }
   }
 }
