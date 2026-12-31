@@ -170,6 +170,28 @@ def test_deeply_nested_probe_output_fails_without_a_crash(setup: Setup) -> None:
     assert statuses(setup.observe(deep_probe)) == {"isolation": "BLOCKED"}
 
 
+@pytest.mark.parametrize("modules", [{"evil": "/x\ud800"}, {"evil\ud800": None}])
+def test_lone_surrogates_in_the_observation_fail(setup: Setup, modules: dict[str, Any]) -> None:
+    # Sixth audit, m-2: they used to raise in realpath or when the checks are printed.
+    text = so.MARKER + json.dumps(setup.observation(False, startup_modules=modules)) + "\n"
+    checks = setup.observe(setup.runner(startup=text))
+    assert statuses(checks)["startup_observation"] == "FAIL"
+    json.dumps([c.as_dict() for c in checks], ensure_ascii=False).encode("utf-8")
+
+
+def test_undecodable_output_fails_without_a_crash(setup: Setup) -> None:
+    # Sixth audit, m-3: with text=True subprocess.run itself raises UnicodeDecodeError.
+    good = setup.runner()
+
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        if so.OBSERVE in argv:
+            return subprocess.run([sys.executable, "-I", "-c",
+                                   "import sys; sys.stdout.buffer.write(b'\\xff\\xfe')"], **kwargs)
+        return good(argv, **kwargs)
+
+    assert statuses(setup.observe(run))["startup_observation"] == "FAIL"
+
+
 def test_a_write_that_got_through_blocks(setup: Setup) -> None:
     def leaky(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         (setup.work / "must-not-exist").write_text("x")

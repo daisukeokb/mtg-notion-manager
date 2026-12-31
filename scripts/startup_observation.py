@@ -144,9 +144,9 @@ def parse_observation(stdout: str, app: bool) -> dict[str, Any]:
     if len(lines) != 1 or len(stdout.strip().splitlines()) != 1:
         raise cr.Rejected("malformed probe output: expected exactly one observation line")
     try:
-        data = json.loads(lines[0][len(MARKER):])
-    except (ValueError, RecursionError):  # deeply nested JSON raises RecursionError
-        raise cr.Rejected("malformed probe output: not JSON") from None
+        data = ra.load_json(lines[0][len(MARKER):])
+    except cr.Rejected as exc:
+        raise cr.Rejected(f"malformed probe output: {exc}") from None
     keys = OBSERVATION_KEYS | ({"app_modules"} if app else set())
     if not isinstance(data, dict) or set(data) != keys:
         raise cr.Rejected("malformed probe output: unexpected keys")
@@ -271,8 +271,8 @@ def observe_startup(bootstrap: Any, python: str, home: Path, canary: Path, work:
     try:
         probe = start(["-I", "-B", "-S", "-c", ISOLATION_PROBE, str(work / "must-not-exist"),
                        str(canary)])
-        observed = json.loads(probe.stdout) if probe.returncode == 0 else None
-    except (ValueError, RecursionError, subprocess.SubprocessError, OSError):
+        observed = ra.load_json(probe.stdout) if probe.returncode == 0 else None
+    except (cr.Rejected, ValueError, subprocess.SubprocessError, OSError):  # not UTF-8: ValueError
         observed = None
     if (work / "must-not-exist").exists():
         observed = {"write": "allowed"}
@@ -283,8 +283,9 @@ def observe_startup(bootstrap: Any, python: str, home: Path, canary: Path, work:
     for name, app in (("startup_observation", False), ("application_observation", True)):
         try:
             result = start(["-I", "-B", "-c", OBSERVE, *(["--import-app"] if app else [])])
-        except (subprocess.SubprocessError, OSError) as exc:
-            checks.append(Check(name, FAIL, f"the interpreter did not run: {exc}"))
+        except (ValueError, subprocess.SubprocessError, OSError) as exc:  # not UTF-8: ValueError
+            checks.append(Check(name, FAIL, f"the interpreter did not run or its output is not "
+                                            f"text: {exc}"))
             return checks
         if result.returncode != 0:
             checks.append(Check(name, FAIL, f"exit {result.returncode}"))

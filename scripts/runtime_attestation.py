@@ -322,6 +322,18 @@ def pinned_pip_version() -> str:
 # --- editable installs, .pth files, compiled caches --------------------------------------
 
 
+def load_json(text: bytes | str) -> Any:
+    """The one parser for untrusted JSON: Rejected for anything that is not UTF-8 JSON, is
+    nested too deeply (RecursionError) or holds a lone surrogate (it would raise in a later
+    path lookup or when the result is printed)."""
+    try:
+        value = json.loads(text if isinstance(text, str) else text.decode("utf-8"))
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError) as exc:
+        raise Rejected(f"not valid UTF-8 JSON ({type(exc).__name__})") from None
+    return value
+
+
 def install_problems(venv: Path, venv_tree: dict[str, str], site: str) -> list[str]:
     """Schema 3 accepts no .pth file, no editable install and no compiled cache in the venv
     (installed with --no-compile and run with -B: nothing executes or loads from a cache that
@@ -339,13 +351,15 @@ def install_problems(venv: Path, venv_tree: dict[str, str], site: str) -> list[s
         elif base == "direct_url.json" and key.startswith(site + "/"):
             try:
                 pinned = cr.read_pinned(venv / key, cr.CONFIG_LIMIT, keep=True)
-                record = json.loads(pinned.data.decode("utf-8"))
-            except (Rejected, ValueError) as exc:
+                record = load_json(pinned.data)
+            except Rejected as exc:
                 problems.append(f"unreadable {key}: {exc}")
                 continue
             if pinned.sha256 != value:
                 problems.append(f"{key} is not the file pinned by the manifest")
-            elif not isinstance(record, dict) or (record.get("dir_info") or {}).get("editable"):
+            elif not isinstance(record, dict) or \
+                    not isinstance(record.get("dir_info", {}), dict) or \
+                    record.get("dir_info", {}).get("editable"):
                 problems.append(f"editable install recorded in {key}")
     return problems[:40]
 
@@ -633,8 +647,8 @@ def check_gate_report(provenance: dict[str, Any], created_at: str, runtime_root:
         return Check("provenance", FAIL, "gate report must be an absolute path")
     try:
         pinned = cr.read_pinned(Path(report_path), cr.CONFIG_LIMIT * 64, keep=True)
-        report = json.loads(pinned.data.decode("utf-8"))
-    except (Rejected, ValueError, RecursionError) as exc:  # deeply nested JSON: RecursionError
+        report = load_json(pinned.data)
+    except Rejected as exc:
         return Check("provenance", FAIL, f"gate report not readable: {exc}")
     if pinned.sha256 != provenance.get("gate_report_sha256"):
         return Check("provenance", FAIL, "gate report sha256 differs from the manifest")
@@ -926,10 +940,9 @@ def verify(manifest_path: Path, expected_manifest_sha256: str | None, requested_
     else:
         checks.append(Check("manifest_integrity", PASS, manifest_file.sha256))
     try:
-        manifest = validate_manifest(json.loads(manifest_file.data.decode("utf-8")))
-    except (Rejected, ValueError, RecursionError) as exc:
-        return stop("manifest_schema", FAIL, str(exc) if isinstance(exc, Rejected)
-                    else "manifest is not valid UTF-8 JSON")
+        manifest = validate_manifest(load_json(manifest_file.data))
+    except (Rejected, ValueError) as exc:
+        return stop("manifest_schema", FAIL, str(exc))
     checks.append(Check("manifest_schema", PASS, MANIFEST_SCHEMA))
     checks.append(check_verifier(manifest["verifier"]))
     if checks[-1].status != PASS:

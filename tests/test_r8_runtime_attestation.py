@@ -345,17 +345,20 @@ def test_verifier_in_a_synced_folder_fails(world: World, monkeypatch: pytest.Mon
 
 
 @pytest.mark.parametrize("change, expected", [
-    ({"gates": [{"gate": g, "status": "PASS"} for g in ra.GATE_IDS[:-1]]}, "FAIL"),
+    ({"gates": [{"gate": g, "status": "PASS"} for g in ra.GATE_IDS[:-1]]}, "every gate PASS"),
     ({"gates": [{"gate": g, "status": "FAIL" if g == "4" else "PASS"} for g in ra.GATE_IDS]},
-     "FAIL"),
-    ({"rollback_readiness": {"status": "BLOCKED"}}, "FAIL"),
+     "every gate PASS"),
+    ({"rollback_readiness": {"status": "BLOCKED"}}, "every gate PASS"),
     ({"metadata": {"archive": {"sha256": "0" * 64}, "script_sha256": "x",
-                   "finished_at": "2026-01-01T00:00:00.000000Z"}}, "FAIL"),
+                   "finished_at": "2026-01-01T00:00:00.000000Z"}}, "another archive"),
 ])
 def test_incomplete_gate_runs_fail_generation(world: World, change: dict[str, Any],
                                               expected: str) -> None:
-    world.write_report(**change)
-    with pytest.raises(cr.Rejected, match="provenance"):
+    # The reason is asserted: without the gate 5 evidence these reports failed for that instead.
+    evidence = {g["gate"]: g["evidence"] for g in json.loads(world.report.read_text())["gates"]}
+    gates = [{**g, "evidence": evidence[g["gate"]]} for g in change.get("gates", [])]
+    world.write_report(**{**change, **({"gates": gates} if gates else {})})
+    with pytest.raises(cr.Rejected, match=expected):
         world.generate()
 
 
@@ -387,8 +390,7 @@ DEEP_JSON = "[" * 100000 + "]" * 100000
 @pytest.mark.parametrize("where", ["manifest", "gate_report"])
 def test_deeply_nested_json_fails_without_a_crash(world: World, where: str) -> None:
     # json.loads raises RecursionError (not a ValueError) on deeply nested input: it used to
-    # escape as a traceback instead of FAIL. (direct_url.json is read with a 64 KiB limit,
-    # too small for that depth.)
+    # escape as a traceback instead of FAIL.
     if where == "manifest":
         world.manifest_path.write_text(DEEP_JSON)
         digest = hashlib.sha256(world.manifest_path.read_bytes()).hexdigest()
@@ -396,6 +398,34 @@ def test_deeply_nested_json_fails_without_a_crash(world: World, where: str) -> N
         return
     world.report.unlink()
     world.report.write_text(DEEP_JSON)
+    with pytest.raises(cr.Rejected, match="gate report not readable"):
+        world.generate()
+
+
+@pytest.mark.parametrize("text", [
+    "[" * 1500 + "]" * 1500, "[" * 65536, '{"x": "\\ud800"}', "\\xff", '{"dir_info": [1]}',
+    '{"dir_info": "x"}', '{"dir_info": null}', "[]"],
+    ids=["deep_3_9", "deep_unbalanced", "surrogate", "not_json", "dir_info_list", "dir_info_str",
+         "dir_info_null", "not_object"])
+def test_malformed_direct_url_is_a_problem_not_a_crash(world: World, text: str) -> None:
+    # Sixth audit, m-1 / m-4: RecursionError from about 1000 levels on Python 3.9 (the
+    # /usr/bin/python3 of the R8b plan), AttributeError for a dir_info that is no object.
+    key = f"{ra.site_relative('3.14.10')}/x-1.dist-info/direct_url.json"
+    path = world.venv / key
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    tree = {key: hashlib.sha256(path.read_bytes()).hexdigest()}
+    assert ra.install_problems(world.venv, tree, ra.site_relative("3.14.10"))
+
+
+def test_lone_surrogates_fail_without_a_crash(world: World) -> None:
+    # Sixth audit, m-2: they decode from JSON escapes and raise in path lookups and in print.
+    data = world.generate()
+    data["runtime_root"] += "\ud800"
+    world.manifest_path.write_text(json.dumps(data))
+    digest = hashlib.sha256(world.manifest_path.read_bytes()).hexdigest()
+    assert status(world.verify(digest), "manifest_schema") == "FAIL"
+    _report_with(world, gate5_base="/x\ud800")
     with pytest.raises(cr.Rejected, match="gate report not readable"):
         world.generate()
 
