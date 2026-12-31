@@ -430,6 +430,17 @@ def test_lone_surrogates_fail_without_a_crash(world: World) -> None:
         world.generate()
 
 
+def test_a_nul_in_a_file_path_fails_without_a_crash(world: World) -> None:
+    # Seventh audit, n-1: os.open raises ValueError, not OSError, for an embedded NUL.
+    data = world.generate()
+    data["provenance"]["gate_report"] = "/x\0"
+    world.manifest_path.write_text(json.dumps(data))
+    digest = hashlib.sha256(world.manifest_path.read_bytes()).hexdigest()
+    assert status(world.verify(digest), "provenance") == "FAIL"
+    site = ra.site_relative("3.14.10")
+    assert ra.install_problems(world.venv, {f"{site}/x\0/direct_url.json": "0" * 64}, site)
+
+
 def test_missing_provenance_is_unverified() -> None:
     check = ra.check_gate_report({"archive_sha256": None, "gate_report": None,
                                   "gate_report_sha256": None}, "2026-01-01T00:00:00.000000Z",

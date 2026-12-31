@@ -352,7 +352,7 @@ def install_problems(venv: Path, venv_tree: dict[str, str], site: str) -> list[s
             try:
                 pinned = cr.read_pinned(venv / key, cr.CONFIG_LIMIT, keep=True)
                 record = load_json(pinned.data)
-            except Rejected as exc:
+            except (Rejected, ValueError) as exc:  # a NUL in the path: ValueError
                 problems.append(f"unreadable {key}: {exc}")
                 continue
             if pinned.sha256 != value:
@@ -648,7 +648,7 @@ def check_gate_report(provenance: dict[str, Any], created_at: str, runtime_root:
     try:
         pinned = cr.read_pinned(Path(report_path), cr.CONFIG_LIMIT * 64, keep=True)
         report = load_json(pinned.data)
-    except Rejected as exc:
+    except (Rejected, ValueError) as exc:  # a NUL in the path: ValueError
         return Check("provenance", FAIL, f"gate report not readable: {exc}")
     if pinned.sha256 != provenance.get("gate_report_sha256"):
         return Check("provenance", FAIL, "gate report sha256 differs from the manifest")
