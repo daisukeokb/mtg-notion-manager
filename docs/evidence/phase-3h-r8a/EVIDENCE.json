@@ -189,7 +189,25 @@
           "mutation and full regression figures self-reported (not re-run by the auditor)"
         ],
         "confirmed": "both round-4 fixes correct and minimal; the 6 new tests fail without them; src/, tools/, .github/, ci/, pyproject.toml, requirements/ unchanged over 157115d..a68d35a; R8 229 and R7 260 passed in the auditor's clone",
-        "fixed_in": "ab3f69e (4 sites); direct_url.json not changed (its 64 KiB read limit is below the depth: measured 50000 levels parse, 100000 raise, 64 KiB allows at most 32768); R7 cutover_readiness.py sites recorded as R8-27"
+        "fixed_in": "ab3f69e (4 sites); direct_url.json not changed (its 64 KiB read limit is below the depth: measured 50000 levels parse, 100000 raise, 64 KiB allows at most 32768); R7 cutover_readiness.py sites recorded as R8-27. CORRECTION 2026-12-31: the direct_url.json statement is wrong (see round 68223c5, m-1)"
+      },
+      {
+        "head": "68223c5",
+        "date": "2026-12-31",
+        "verdict": "PASS",
+        "major": [],
+        "minor": [
+          "m-1 direct_url.json still raised RecursionError (from about 1100 levels on Python 3.9.6, or 65536 unbalanced on 3.14.10); the documented reason for not fixing it was wrong",
+          "m-2 lone surrogates in the manifest runtime_root, gate 5 prefix, module origins or names raised UnicodeEncodeError",
+          "m-3 non-UTF-8 output of the observed process raised UnicodeDecodeError",
+          "m-4 a direct_url.json dir_info that is not an object raised AttributeError"
+        ],
+        "info": [
+          "both cutover_readiness.py sites reachable (R8-27)",
+          "generate: BadZipFile / lock UnicodeDecodeError, wheel_name trailing newline, bool/float flags, FIFO by reading only (R8-28)"
+        ],
+        "confirmed": "no tried input turned a bad state into PASS; src/, tools/, .github/, ci/, pyproject.toml, requirements/ unchanged over 157115d..68223c5; the 25 mypy errors of runtime_attestation.py and startup_observation.py judged false positives",
+        "fixed_in": "48506ab (all four minors)"
       }
     ],
     "self_found_after_round_1": "check_verifier applied the in-repository rule to the verifier, which always lives in its own checkout: every real verification would have failed (the tests replaced VERIFIER_DIR). Fixed in b703091 with a test at the real location",
@@ -343,6 +361,35 @@
       "mypy_src": "clean (43 source files)",
       "known_timing_test": "did not fail in these runs; the earlier 58c05f0 failure stays recorded",
       "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
+    }
+  },
+  "verification_closure_2026_12_31": {
+    "directive": "Phase 3H-R8a Verification Closure & R8b Readiness (re-run; every figure below measured on 2026-12-31)",
+    "status_at_recording": "R8a synthetic verification only; real-runtime attestation NOT performed. G2 UNVERIFIED, G7 FAIL, G10 BLOCKED; R7 = BLOCKED / NOT_READY. MERGE NOT AUTHORIZED; PRODUCTION CUTOVER NOT AUTHORIZED",
+    "code_commit": "48506ab",
+    "regression_48506ab": {
+      "conditions": "clean clone without .env, env -i, no bytecode writes; mtg_notion_manager and generation_workspace are imported through the development venvs' editable installs, i.e. from the checkout at the same commit",
+      "started": "2026-12-31T10:51:09Z",
+      "finished": "2026-12-31T10:52:51Z",
+      "python_3_14": "2361 passed, 2 skipped",
+      "python_3_9": "2355 passed, 8 skipped",
+      "r7_tests": "260 passed",
+      "r8_tests": "244 passed",
+      "generation_workspace": "261 passed",
+      "ruff": "clean",
+      "mypy_src": "clean (43 source files)",
+      "mypy_generation_workspace": "clean (14 source files)",
+      "static_guard": "exit 0",
+      "known_timing_test": "did not fail in these runs; earlier failures stay recorded",
+      "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
+    },
+    "mutation": "a new set of 17 mutants at 68223c5 (not the earlier 61, whose list was not kept): 16 killed, 1 survived (dropping the 'every gate PASS' check: its tests failed for the missing gate 5 evidence instead, so they did not test it). Tests corrected in 48506ab; at 48506ab 19 of 19 killed (13 of the 17, plus 6 for the new code)",
+    "static_analysis": "mypy 1.19.1 at 48506ab: runtime_attestation.py 19, startup_observation.py 6; at 68223c5: derive_runtime_lock.py 1, setup_production_venv.py 0, cutover_readiness.py 1, lock_dependencies.py 2 (files unchanged since)",
+    "preservation": "the runtimes directory, .venv-py314-r5 and .venv identical before and after (snapshot digests are not comparable with the 2026-11 ones: another script)",
+    "ci": "NOT RUN: push and workflow_dispatch need the user's approval (R8-26)",
+    "writes": {
+      "notion": 0,
+      "production_secrets_used": 0
     }
   }
 }
