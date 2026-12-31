@@ -48,7 +48,7 @@ R8bは、R8aの部品を実環境で一度だけ使い、B-D1(G2)を解消でき
 
 ## 6. 準備状況の確認(2026-11-29、読み取りのみ。R8bの実行承認ではない)
 
-- 承認済みcommitの候補は、R8-25の修正(`f1e63b1`・`4547990`・`ab3f69e`・`48506ab`)を含むR8aのheadに限る(それより前のcommitでは、gate 5の相対pathを受け付ける)。
+- 承認済みcommitの候補は、R8-25の修正(`f1e63b1`・`4547990`・`ab3f69e`・`48506ab`・`a5014e1`)を含むR8aのheadに限る(`f1e63b1` より前はgate 5の相対pathを受け付ける。それ以降で `a5014e1` より前は、不正な入力の一部がFAILではなく異常終了になる)。
 - 本番venv・clone・作業directoryの予定の場所(`~/.local/share/mtg-notion-manager/venvs/prod-<commit>`、`.../r8b/<commit>/clone`、`.../r8b/<commit>/`)は、検証器の場所の規則(同期フォルダ・リポジトリ内)で問題0件。どれもまだ存在しない。同期フォルダの判定は名前による推定なので、step 4の人による確認は残る(R8-19)。
 - gateが検証するruntime(`RUNTIME_DIR/python`)は存在し、同期フォルダではない。
 - `/usr/bin/sandbox-exec` は存在する(macOS 26.3.1)。開発用interpreterでのsandboxの結合testはPASS。本番interpreterでの観測は未実施(step 8)。

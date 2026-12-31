@@ -208,6 +208,22 @@
         ],
         "confirmed": "no tried input turned a bad state into PASS; src/, tools/, .github/, ci/, pyproject.toml, requirements/ unchanged over 157115d..68223c5; the 25 mypy errors of runtime_attestation.py and startup_observation.py judged false positives",
         "fixed_in": "48506ab (all four minors)"
+      },
+      {
+        "head": "bc30f68",
+        "date": "2026-12-31",
+        "verdict": "PASS",
+        "major": [],
+        "minor": [
+          "n-1 regression of 48506ab: a NUL in the manifest's provenance.gate_report raised ValueError instead of FAIL"
+        ],
+        "info": [
+          "the approved-commit constraint and its reason in the R8b plan were out of date",
+          "a lone surrogate anywhere now fails the whole document; dir_info null is refused (both intended)",
+          "R8-27 and R8-28 items re-measured on 3.14 and 3.9 (except the FIFO): still open"
+        ],
+        "confirmed": "m-1 to m-4 fixed on both versions with the auditor's own reproducers; the five untrusted JSON sites all use load_json; 2100 seeded mutations old against new: no new crash; the corrected gate status tests kill the gate list, status and rollback mutants",
+        "fixed_in": "a5014e1 (n-1), the commit that adds this entry (docs)"
       }
     ],
     "self_found_after_round_1": "check_verifier applied the in-repository rule to the verifier, which always lives in its own checkout: every real verification would have failed (the tests replaced VERIFIER_DIR). Fixed in b703091 with a test at the real location",
@@ -347,7 +363,7 @@
       "known_timing_test": "did not fail in these runs; the earlier 58c05f0 failure stays recorded",
       "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
     },
-    "approved_commit_constraint_note": "the R8b approved commit must contain f1e63b1, 4547990 and ab3f69e",
+    "approved_commit_constraint_note": "the R8b approved commit must contain f1e63b1, 4547990 and ab3f69e (superseded 2026-12-31: also 48506ab and a5014e1)",
     "regression_ab3f69e": {
       "conditions": "clean clone without .env, env -i, no bytecode writes",
       "started": "2026-11-29T12:31:11Z",
@@ -366,7 +382,7 @@
   "verification_closure_2026_12_31": {
     "directive": "Phase 3H-R8a Verification Closure & R8b Readiness (re-run; every figure below measured on 2026-12-31)",
     "status_at_recording": "R8a synthetic verification only; real-runtime attestation NOT performed. G2 UNVERIFIED, G7 FAIL, G10 BLOCKED; R7 = BLOCKED / NOT_READY. MERGE NOT AUTHORIZED; PRODUCTION CUTOVER NOT AUTHORIZED",
-    "code_commit": "48506ab",
+    "code_commit": "a5014e1 (first 48506ab)",
     "regression_48506ab": {
       "conditions": "clean clone without .env, env -i, no bytecode writes; mtg_notion_manager and generation_workspace are imported through the development venvs' editable installs, i.e. from the checkout at the same commit",
       "started": "2026-12-31T10:51:09Z",
@@ -383,13 +399,30 @@
       "known_timing_test": "did not fail in these runs; earlier failures stay recorded",
       "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
     },
-    "mutation": "a new set of 17 mutants at 68223c5 (not the earlier 61, whose list was not kept): 16 killed, 1 survived (dropping the 'every gate PASS' check: its tests failed for the missing gate 5 evidence instead, so they did not test it). Tests corrected in 48506ab; at 48506ab 19 of 19 killed (13 of the 17, plus 6 for the new code)",
-    "static_analysis": "mypy 1.19.1 at 48506ab: runtime_attestation.py 19, startup_observation.py 6; at 68223c5: derive_runtime_lock.py 1, setup_production_venv.py 0, cutover_readiness.py 1, lock_dependencies.py 2 (files unchanged since)",
+    "mutation": "a new set of 17 mutants at 68223c5 (not the earlier 61, whose list was not kept): 16 killed, 1 survived (dropping the 'every gate PASS' check: its tests failed for the missing gate 5 evidence instead, so they did not test it). Tests corrected in 48506ab; at 48506ab 19 of 19 killed (13 of the 17, plus 6 for the new code). At a5014e1 21 of 21 killed (the 19 plus one per restored ValueError)",
+    "static_analysis": "mypy 1.19.1 at 48506ab: runtime_attestation.py 19, startup_observation.py 6; at 68223c5: derive_runtime_lock.py 1, setup_production_venv.py 0, cutover_readiness.py 1, lock_dependencies.py 2 (files unchanged since); at a5014e1: runtime_attestation.py 19, startup_observation.py 6",
     "preservation": "the runtimes directory, .venv-py314-r5 and .venv identical before and after (snapshot digests are not comparable with the 2026-11 ones: another script)",
     "ci": "NOT RUN: push and workflow_dispatch need the user's approval (R8-26)",
     "writes": {
       "notion": 0,
       "production_secrets_used": 0
-    }
+    },
+    "regression_a5014e1": {
+      "conditions": "clean clone without .env, env -i, no bytecode writes; mtg_notion_manager and generation_workspace are imported through the development venvs' editable installs, i.e. from the checkout at the same commit",
+      "started": "2026-12-31T11:09:20Z",
+      "finished": "2026-12-31T11:11:19Z",
+      "python_3_14": "2362 passed, 2 skipped",
+      "python_3_9": "2356 passed, 8 skipped",
+      "r7_tests": "260 passed",
+      "r8_tests": "245 passed",
+      "generation_workspace": "261 passed",
+      "ruff": "clean",
+      "mypy_src": "clean (43 source files)",
+      "mypy_generation_workspace": "clean (14 source files)",
+      "static_guard": "exit 0",
+      "known_timing_test": "did not fail in these runs; earlier failures stay recorded",
+      "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
+    },
+    "approved_commit_constraint": "must contain f1e63b1, 4547990, ab3f69e, 48506ab and a5014e1"
   }
 }
