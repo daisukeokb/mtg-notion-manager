@@ -449,5 +449,29 @@
     "mutation": "7 of 7 killed by this test alone: RecursionError escapes, TypeError escapes, unreadable or incomplete report passes, exit 0 on refusal, status not FAIL, intact report refused",
     "results_of_the_fixing_commit": "regression, independent audit and CI are made at the commit that contains this entry, so they are not recorded in it",
     "not_authorized": "merge, R8b, production cutover"
+  },
+  "json_depth_limit": {
+    "date": "2027-01-01",
+    "code_commit": "29be7d5",
+    "finding": "ninth independent audit (38aeed1), d-1, minor, not new (same at 157115d): on Python 3.14 json.loads accepts deeper nesting than repr() can print; between the two limits (36000 to 46000 levels reproduced on this Mac at the default 8 MB stack) startup_observation.py raised an uncaught RecursionError while formatting a message. Never a PASS. Python 3.9.6, which the R8b plan uses, was not affected. test_deeply_nested_probe_output_fails_without_a_crash failed for the same reason at a 20 MB stack",
+    "fix": "load_json refuses more than 100 arrays and objects open at the same time, by one scan before json.loads that skips strings and escapes. A scalar has depth 0, [] depth 1. startup_observation.py needed no change",
+    "limit_choice": "the deepest committed real input is a gate report of 12 levels (phase-3h-r6); the 11 committed JSON files below docs/evidence and config (and 25 local, uncommitted ones) parse to the same values as json.loads gives",
+    "checks": {
+      "before_the_fix": "12 of the new or changed tests fail on 3.14.10 and on 3.9",
+      "boundary": "0, 1, 99 and 100 accepted, 101 and 100000 refused, for arrays, objects and both mixed",
+      "stack_sizes": "same result in threads with 1, 8 and 64 MB stacks (a test), and the two R8 test files pass on 3.14.10 at 1, 8, 18, 20, 22 and 64 MB process stacks",
+      "random_input": "10000 valid texts of 95 to 106 levels with brackets, quotes and backslashes in strings: the scan agreed with the real depth every time (5057 accepted, 4943 refused). 60000 random token strings: no exception other than Rejected. Both on 3.14.10 and 3.9.6",
+      "size": "existing size limits unchanged; worst measured scan and parse of a 16 MiB text: 2.3 s",
+      "static_analysis": "mypy 1.19.1: runtime_attestation.py 19, startup_observation.py 6 (unchanged)"
+    },
+    "mutation": "21 of 21 killed by the two R8 test files, each at 8 MB and at 64 MB. They include the two that survived at 64 MB in the ninth audit (RecursionError not caught, unreadable report passes) and the one that survived at both sizes (incomplete report UNVERIFIED instead of FAIL)",
+    "corrections_to_ci_failure_closure": {
+      "mutation": "'7 of 7 killed by this test alone' holds at the default 8 MB stack only. At 64 MB the ninth audit found two survivors: RecursionError not caught, and unreadable report passes",
+      "cause": "the depths given there are the limits of load_json, not of json.loads alone (the ninth audit measured 57877 for json.loads at 8 MB)",
+      "fix": "the test no longer accepts two reasons for the same text: 101 or more levels are always unreadable, and a 100-level list is always incomplete"
+    },
+    "approved_commit_constraint": "must contain f1e63b1, 4547990, ab3f69e, 48506ab, a5014e1 and 29be7d5",
+    "results_of_the_final_commit": "regression, independent audit and CI are made at the commit that contains this entry, so they are not recorded in it",
+    "not_authorized": "merge, R8b, production cutover"
   }
 }
