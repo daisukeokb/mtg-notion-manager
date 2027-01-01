@@ -1,0 +1,477 @@
+{
+  "phase": "3H-R8a Runtime Attestation: Implementation & Synthetic Verification",
+  "status_at_recording": "implementation and synthetic tests complete; real-runtime attestation NOT performed (R8b, separate approval). G2 UNVERIFIED, G7 FAIL, G10 BLOCKED unchanged; R7 = BLOCKED / NOT_READY. MERGE NOT AUTHORIZED; PRODUCTION CUTOVER NOT AUTHORIZED",
+  "authorization": "the R8a v1.1 directive (code, docs, synthetic tests, audit, stacked PR); no real production venv, no gate run on the real runtime, no production interpreter start",
+  "branch": "feature/phase-3h-r8a-runtime-attestation",
+  "base": "4c8eeec017413aac82ae286ecd9f49df5c798211 (R7 head, PR #52 OPEN, not merged; stacked PR targets the R7 branch)",
+  "verified_commit": "709f5d10d79f698782faa7f7384e2fa000a428e3",
+  "recorded_in": "the commit that adds this version of the file; it changes docs/evidence/phase-3h-r8a/ only",
+  "commits": [
+    "4e7d1ed (code and tests)",
+    "2556bc6 (tests closing three mutation survivors)",
+    "58c05f0 (docs)",
+    "5f2758d (first evidence; audited: FAIL)",
+    "62b6d1a (fixes for audit findings F1-F7, F9)",
+    "b703091 (self-found verifier-location defect; docs for F1-F10)",
+    "750bcb7 (evidence after round-1 fixes; audited: PASS with 2 minor)",
+    "709f5d1 (fixes for the round-2 minors; R8b plan gaps)"
+  ],
+  "change_scope": "git diff 4c8eeec 709f5d1: 17 files (incl. the first version of this evidence file); added: scripts/runtime_attestation.py, scripts/startup_observation.py, scripts/derive_runtime_lock.py, scripts/setup_production_venv.py, requirements/prod-lock.txt, tests/test_r8_*.py (4), docs/phase-3h-r8/*.md (5), docs/evidence/phase-3h-r8a/EVIDENCE.json; modified: scripts/cutover_readiness.py (two blocks of verify_bootstrap moved into check_runtime_layout / check_startup_paths, behaviour unchanged; confirmed line by line by the independent audit), scripts/lock_dependencies.py (optional environment argument, default unchanged). Empty for src, .github, ci, conftest.py, pyproject.toml, requirements/ci-lock.txt, requirements/ci-pip-lock.txt, scripts/verify_cutover_gate.py, scripts/setup_local_venv.py and the three R7 test files",
+  "files_at_verified_commit": {
+    "scripts/cutover_readiness.py": "4eb259f8fffe5e807dc681866af449b3307b26d58d6db6ad6070ff424f17f2d6",
+    "scripts/runtime_attestation.py": "097328a643cbd84753889f91daefd05a238459ea41eb64c019e988e36e793b91",
+    "scripts/startup_observation.py": "1e9a71c49453f25835fd044a2b654286f574c5e4f0042891aa7a9967db2e6f40",
+    "scripts/derive_runtime_lock.py": "3872ca1bb20593289e2bca5fc8557b7003a2b338f48c0c3343da0b27b60f3e5d",
+    "scripts/setup_production_venv.py": "43c83d7e520eab212c5b7dd7d365076df5fd69c673840656e77ad446970e9b70",
+    "scripts/lock_dependencies.py": "85eb805ce4fb5955075a030920f58c92ec4490b3051db4306e3f1b03280d2fff",
+    "requirements/prod-lock.txt": "d3abcff31b67a1cdfd84266f7aeb3b288091b8d9240aceba93c8d85837d8ed5e"
+  },
+  "runtime_only_lock": "19 distributions (6 direct runtime dependencies of pyproject.toml and 13 transitive), markers evaluated for CPython 3.14.10 / macOS arm64; every pin and hash line copied verbatim from requirements/ci-lock.txt (tested); derived offline from the METADATA of the 3.14 development venv (read only)",
+  "baseline_2026_11_23": {
+    "r7_head": "4c8eeec = local = remote = PR #52 head; PR #52 OPEN, not merged",
+    "origin_main": "09b651fd99295799871fc692448e27502cc3e948",
+    "settings_json_diff_sha256": "6bfe5dda4322e414b90dab6b30f481db06ef604fbab5eecf0fbabe86e1e08249 (content not displayed; unchanged at recording)"
+  },
+  "sandbox_integration": "on macOS, the real sandbox-exec denied network, writes and reads below a synthetic HOME for the test interpreter, and the probe code ran inside it (3 tests, not skipped locally); skipped on Linux CI (UNVERIFIED there)",
+  "dotenv_measurement": "12 tests on Python 3.14 and 3.9 with the installed python-dotenv and the real config.py copied into synthetic layouts: normal install searches upward from the package directory (not the working directory) for -m and console-script starts; python -c searches the working directory; an editable install finds the checkout's .env; a stray .env adds unset variables but does not replace set ones; PYTHON_DOTENV_DISABLED=1 stops every form",
+  "mutation_checks": "in scratch copies outside the repository (R8 tests and the R7 bootstrap tests, Python 3.14). Run 1 at 4e7d1ed: 33 mutants, 30 killed, 3 survived (.pth refusal masked by the R7 path rule; lock sha256 comparison masked by the distribution comparison; synced-import reason masked by the allowed-roots rule); tests added in 2556bc6; run 2 at 2556bc6: 33 of 33 killed. Run 3 at b703091 after the audit fixes: 47 mutants (the 33, two of them re-targeted at the rewritten synced-folder and verifier-location code, plus 14 for the fixes: gate runtime, checkout HEAD, checkout files, unowned files, RECORD hash, sourceless .pyc, LC_DYLD_ENVIRONMENT, dynamic linker, sync components, Desktop/Documents, project module origin, account home, base_exec_prefix, verifier re-check): 47 of 47 killed. One earlier attempt failed to start (an abbreviated commit id cannot be fetched) and ran nothing. Run 4 at 709f5d1 after the round-2 fixes: 50 mutants (the 47, one re-targeted at the rewritten project-module rule, plus gate 5 base prefix, gate commit, file origin of project modules): 50 of 50 killed",
+  "real_tree_read_only_checks": {
+    "what": "with /usr/bin/python3 -I -B, the committed walk_tree, native_problems, ownership_problems and synced on the real runtime and .venv-py314-r5 (reading only; no interpreter of the runtime run; no manifest written)",
+    "native": "247 native (Mach-O) files; load commands reference /usr/lib, /System/Library/Frameworks and @rpath only; native_problems 0 before and after the F7 fix (LC_DYLD_ENVIRONMENT refused, LC_LOAD_DYLINKER must be /usr/lib/dyld)",
+    "ownership": "on .venv-py314-r5 (a compiled, editable development venv, not a production candidate): 1670 problems, every one about a compiled cache (pip records .pyc files without a hash); 0 unowned or mismatched files otherwise, so the RECORD rule is compatible with pip's RECORD format. The production venv is installed with --no-compile",
+    "location": "synced(gate runtime) = False; synced(.venv-py314-r5) = True (it is in the Google Drive checkout)",
+    "gate_runtime": "gate_runtime_root() exists"
+  },
+  "preservation": {
+    "method": "snapshot (type, mode, size, mtime, sha256 of every entry, symlinks not followed) with the same tool as the R7 evidence-integrity closure, recreated byte for byte from its recorded source",
+    "reference_2026_11_18": {
+      "runtime": "2278 c6256d404839bb5d",
+      ".venv-py314-r5": "5409 8a1764c25fb0ec6a",
+      ".venv": "3607 dc3867a1f022513a"
+    },
+    "before_formal_regression_2026_11_27": "identical to the reference (all three)",
+    "after_formal_regression_2026_11_27T03_15_44Z": "identical to the reference (all three)",
+    "result": "unchanged from 2026-11-18 through every R8a development, mutation and test run. The 2026-11-18 snapshot files themselves were not kept (scratch storage was cleared); only their printed counts and hash prefixes are compared",
+    "checks_2026_11_29": "before and after the formal regression at b703091 (2026-11-29T04:54Z-04:57:39Z): identical to the 2026-11-18 reference (all three)",
+    "checks_2026_11_29_709f5d1": "before and after the formal regression at 709f5d1 (2026-11-29T05:12Z-05:15:17Z): identical to the 2026-11-18 reference (all three)"
+  },
+  "governance_exceptions": [
+    {
+      "id": "stray-write",
+      "what": "one Write tool call aimed at a wrong path outside the repository failed (permission denied); nothing was created (checked)"
+    },
+    {
+      "id": "dev-copy-git",
+      "what": "quick development runs in a copy without .git failed two git-dependent tests by design; the formal regression uses a git clone"
+    },
+    {
+      "id": "first-mutation-attempt",
+      "what": "the first mutation run did not start (abbreviated commit id); re-run with the full id"
+    },
+    {
+      "id": "timing-flake",
+      "what": "Python 3.9 formal run: 1 failure (known timing test); recorded as failed"
+    },
+    {
+      "id": "snapshot-files",
+      "what": "the 2026-11-18 snapshot files were not available; the comparison uses the hash prefixes printed then"
+    },
+    {
+      "id": "denied-command",
+      "what": "one shell command containing an unneeded rm -rf of a scratch path was denied by the permission system; re-run without it"
+    },
+    {
+      "id": "scratch-cleared",
+      "what": "scratch helper scripts were partly removed between steps; recreated from their recorded source"
+    }
+  ],
+  "production_access": 0,
+  "production_secrets_used": 0,
+  "storage": "this public repository, docs/evidence/phase-3h-r8a/; no secrets, no environment values, no personal paths",
+  "earlier_regression_58c05f0": {
+    "conditions": "git init + git fetch --depth=1 of the commit into a scratch clone (no .env), env -i HOME PATH=/usr/bin:/bin LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX=<scratch>, python -I -B -m pytest -p no:cacheprovider; ruff check --no-cache .; mypy --no-incremental --cache-dir=/dev/null src",
+    "started": "2026-11-27T03:09:26Z",
+    "finished": "2026-11-27T03:12:52Z",
+    "python_3_14": "2292 passed, 2 skipped (exit 0)",
+    "python_3_9": "1 failed, 2285 passed, 8 skipped (exit 1): tests/test_cli_error_contract.py::test_plan_title_updates_eligible_error_json_flag_unchanged; the outputs differ only in a report file name timestamped one second apart (121048 / 121049), the known timing-dependent test (R7 register, Timing tests). Recorded as failed",
+    "python_3_9_supplementary_rerun": "2026-11-27T03:13:06Z-03:15:32Z, same clone: 2286 passed, 8 skipped (exit 0). Supplementary; it does not replace the failed run",
+    "r7_tests": "260 passed (the three R7 test files, unchanged, Python 3.14)",
+    "r8_tests": "175 passed on Python 3.14 (tests/test_r8_*.py); on Python 3.9 four are skipped with a recorded reason (sys.flags.safe_path is 3.11+; installed versions differ from the lock)",
+    "generation_workspace": "261 passed",
+    "ruff": "clean",
+    "mypy_src": "clean (43 source files). scripts/ are outside the CI mypy scope, as in R7 (R8-13)",
+    "skips_python_3_14": [
+      "test_network_isolation_guard.py:297 no repo-root .env in this environment",
+      "test_single_card_title_update.py:644 no local real manifest"
+    ],
+    "not_run_locally": "Layer B container tests and red checks (no Docker on the host); they run in CI"
+  },
+  "independent_audits": {
+    "independence_limit": "the same AI model in a separate context (R7-5)",
+    "rounds": [
+      {
+        "head": "5f2758d",
+        "verdict": "FAIL",
+        "major": [
+          "F1 the gate report was not tied to the attested runtime: a copy of the runtime elsewhere could inherit the gate PASS"
+        ],
+        "minor": [
+          "F2 source_commit was an unverified label",
+          "F3 files in site-packages owned by no distribution, and sourceless .pyc, were not detected",
+          "F4 project modules were accepted from the stdlib directories",
+          "F5 the sandbox HOME came from $HOME",
+          "F6 only two sync providers were detected",
+          "F7 LC_DYLD_ENVIRONMENT was ignored"
+        ],
+        "info": [
+          "F8 the observation is produced by the observed process",
+          "F9 base_exec_prefix not compared; verifier not re-checked after the observation",
+          "F10 the pip version check after bootstrap is not repeated in the production builder"
+        ],
+        "confirmed": "the cutover_readiness.py refactor is behaviour-preserving (line by line)",
+        "fixed_in": "62b6d1a (F1-F7, F9), b703091 (docs; F8/F10 recorded as R8-20/R8-22)"
+      },
+      {
+        "head": "750bcb7",
+        "verdict": "PASS",
+        "major": [],
+        "minor": [
+          "the gate's RUNTIME_DIR follows the gate's $HOME; nothing in the gate report was compared with runtime_root",
+          "project modules without a file origin (None / frozen) were skipped"
+        ],
+        "info": [
+          "RECORD ownership is not tied to directories; rows outside site-packages checked for existence only (R8-23)",
+          "source commit bound through .git/HEAD text and wheel = checkout; gate metadata.commit not compared (R8-24; commit now compared)",
+          "LC_ID_DYLINKER ignored (relevant inside dyld only)",
+          "sync detection false negatives (SyncThing, Resilio, Nextcloud, Seafile, Creative Cloud; R8-19)",
+          "R8b plan: where the gate runs and where the venv goes"
+        ],
+        "confirmed": "each round-1 fix present and working on synthetic inputs; no check that always fails in real use; the changed modules import and run on /usr/bin/python3 3.9.6",
+        "scope_note": "the auditor's first import smoke test ran os.path.realpath on the real runtime path (a metadata lookup; nothing read or written); later scripts used a synthetic home",
+        "fixed_in": "709f5d1 (both minors, the commit comparison of info 4, the plan gaps of info 7; info 3/4 recorded as R8-23/R8-24)"
+      },
+      {
+        "head": "157115d",
+        "verdict": "PASS",
+        "major": [],
+        "minor": [],
+        "info": [
+          "a relative gate-5 executable_prefix_base is accepted (only in a hand-made report): closed in f1e63b1 (R8-25)",
+          "missing sentence break in mutation_checks: fixed in the verification closure",
+          "register rows R8-23/R8-24 before R8-22: reordered in the verification closure",
+          "source_commit=None skips the gate commit comparison (only reachable from tests; generate and verify always pass it)"
+        ],
+        "recorded_in": "verification closure 2026-11-29 (the round-3 result was previously reported only in the operating report and PR #53)"
+      },
+      {
+        "head": "8804009",
+        "verdict": "PASS",
+        "major": [],
+        "minor": [
+          "validate_manifest accepted a NUL in runtime_root/venv; with the manifest hash recorded, the tree walk raised ValueError (traceback, never PASS)",
+          "parse_observation did not type the events list items; non-string items raised TypeError in compare_observation (never PASS)"
+        ],
+        "info": [
+          "R8-13 said CI mypy covers src/ only (it also covers the generation workspace package)",
+          "test matrix section 4 sentences out of time order"
+        ],
+        "confirmed": "f1e63b1 guards correct; no change for absolute inputs; src/, tools/, .github/, ci/, pyproject.toml unchanged; four guard mutations killed; mypy counts 19/6/1/0 reproduced; no personal data or authorization claims",
+        "fixed_in": "4547990 (both minors), this commit (both info items)"
+      },
+      {
+        "head": "a68d35a",
+        "verdict": "PASS",
+        "major": [],
+        "minor": [
+          "M-1 json.loads raises RecursionError (not ValueError) on deeply nested input: uncaught for the gate report, the manifest (even with its hash approved), the observation line and the isolation probe output (traceback, never PASS)"
+        ],
+        "info": [
+          "mutation and full regression figures self-reported (not re-run by the auditor)"
+        ],
+        "confirmed": "both round-4 fixes correct and minimal; the 6 new tests fail without them; src/, tools/, .github/, ci/, pyproject.toml, requirements/ unchanged over 157115d..a68d35a; R8 229 and R7 260 passed in the auditor's clone",
+        "fixed_in": "ab3f69e (4 sites); direct_url.json not changed (its 64 KiB read limit is below the depth: measured 50000 levels parse, 100000 raise, 64 KiB allows at most 32768); R7 cutover_readiness.py sites recorded as R8-27. CORRECTION 2026-12-31: the direct_url.json statement is wrong (see round 68223c5, m-1)"
+      },
+      {
+        "head": "68223c5",
+        "date": "2026-12-31",
+        "verdict": "PASS",
+        "major": [],
+        "minor": [
+          "m-1 direct_url.json still raised RecursionError (from about 1100 levels on Python 3.9.6, or 65536 unbalanced on 3.14.10); the documented reason for not fixing it was wrong",
+          "m-2 lone surrogates in the manifest runtime_root, gate 5 prefix, module origins or names raised UnicodeEncodeError",
+          "m-3 non-UTF-8 output of the observed process raised UnicodeDecodeError",
+          "m-4 a direct_url.json dir_info that is not an object raised AttributeError"
+        ],
+        "info": [
+          "both cutover_readiness.py sites reachable (R8-27)",
+          "generate: BadZipFile / lock UnicodeDecodeError, wheel_name trailing newline, bool/float flags, FIFO by reading only (R8-28)"
+        ],
+        "confirmed": "no tried input turned a bad state into PASS; src/, tools/, .github/, ci/, pyproject.toml, requirements/ unchanged over 157115d..68223c5; the 25 mypy errors of runtime_attestation.py and startup_observation.py judged false positives",
+        "fixed_in": "48506ab (all four minors)"
+      },
+      {
+        "head": "bc30f68",
+        "date": "2026-12-31",
+        "verdict": "PASS",
+        "major": [],
+        "minor": [
+          "n-1 regression of 48506ab: a NUL in the manifest's provenance.gate_report raised ValueError instead of FAIL"
+        ],
+        "info": [
+          "the approved-commit constraint and its reason in the R8b plan were out of date",
+          "a lone surrogate anywhere now fails the whole document; dir_info null is refused (both intended)",
+          "R8-27 and R8-28 items re-measured on 3.14 and 3.9 (except the FIFO): still open"
+        ],
+        "confirmed": "m-1 to m-4 fixed on both versions with the auditor's own reproducers; the five untrusted JSON sites all use load_json; 2100 seeded mutations old against new: no new crash; the corrected gate status tests kill the gate list, status and rollback mutants",
+        "fixed_in": "a5014e1 (n-1), the commit that adds this entry (docs)"
+      }
+    ],
+    "self_found_after_round_1": "check_verifier applied the in-repository rule to the verifier, which always lives in its own checkout: every real verification would have failed (the tests replaced VERIFIER_DIR). Fixed in b703091 with a test at the real location",
+    "final_round": "the audit of the head that contains this version of the file is reported in the operating report and on the PR, not here (writing it in would change the audited SHA)"
+  },
+  "earlier_regression_b703091": {
+    "conditions": "git init + git fetch --depth=1 of the commit into a scratch clone (no .env), env -i HOME PATH=/usr/bin:/bin LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX=<scratch>, python -I -B -m pytest -p no:cacheprovider; ruff check --no-cache .; mypy --no-incremental --cache-dir=/dev/null src",
+    "started": "2026-11-29T04:54:48Z",
+    "finished": "2026-11-29T04:57:36Z",
+    "python_3_14": "2322 passed, 2 skipped (exit 0)",
+    "python_3_9": "2316 passed, 8 skipped (exit 0)",
+    "r7_tests": "260 passed (the three R7 test files, unchanged, Python 3.14)",
+    "r8_tests": "205 passed on Python 3.14 (tests/test_r8_*.py); on Python 3.9 four are skipped with a recorded reason (sys.flags.safe_path is 3.11+; installed versions differ from the lock)",
+    "generation_workspace": "261 passed",
+    "ruff": "clean",
+    "mypy_src": "clean (43 source files). scripts/ are outside the CI mypy scope, as in R7 (R8-13)",
+    "skips_python_3_14": [
+      "test_network_isolation_guard.py:297 no repo-root .env in this environment",
+      "test_single_card_title_update.py:644 no local real manifest"
+    ],
+    "not_run_locally": "Layer B container tests and red checks (no Docker on the host); they run in CI"
+  },
+  "regression_at_verified_commit": {
+    "conditions": "git init + git fetch --depth=1 of the commit into a scratch clone (no .env), env -i HOME PATH=/usr/bin:/bin LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX=<scratch>, python -I -B -m pytest -p no:cacheprovider; ruff check --no-cache .; mypy --no-incremental --cache-dir=/dev/null src",
+    "started": "2026-11-29T05:12:14Z",
+    "finished": "2026-11-29T05:15:15Z",
+    "python_3_14": "2331 passed, 2 skipped (exit 0)",
+    "python_3_9": "2325 passed, 8 skipped (exit 0)",
+    "r7_tests": "260 passed (the three R7 test files, unchanged, Python 3.14)",
+    "r8_tests": "214 passed on Python 3.14 (tests/test_r8_*.py); on Python 3.9 four are skipped with a recorded reason (sys.flags.safe_path is 3.11+; installed versions differ from the lock)",
+    "generation_workspace": "261 passed",
+    "ruff": "clean",
+    "mypy_src": "clean (43 source files). scripts/ are outside the CI mypy scope, as in R7 (R8-13)",
+    "skips_python_3_14": [
+      "test_network_isolation_guard.py:297 no repo-root .env in this environment",
+      "test_single_card_title_update.py:644 no local real manifest"
+    ],
+    "not_run_locally": "Layer B container tests and red checks (no Docker on the host); they run in CI"
+  },
+  "verification_closure_2026_11_29": {
+    "directive": "Phase 3H-R8a Verification Closure & R8b Readiness",
+    "status_at_recording": "R8a synthetic verification only; real-runtime attestation NOT performed. G2 UNVERIFIED, G7 FAIL, G10 BLOCKED; R7 = BLOCKED / NOT_READY. MERGE NOT AUTHORIZED; PRODUCTION CUTOVER NOT AUTHORIZED",
+    "baseline_checked": {
+      "r7_head": "4c8eeec017413aac82ae286ecd9f49df5c798211",
+      "r8a_head_before": "157115d70127139657c57dcdd7bb2e47b4302722",
+      "origin_main": "09b651fd99295799871fc692448e27502cc3e948",
+      "pr_52": "OPEN, not merged, head 4c8eeec",
+      "pr_53": "OPEN, not merged, base feature/phase-3h-r7-cutover-authorization-readiness, head 157115d",
+      "settings_json_diff_sha256": "6bfe5dda4322e414b90dab6b30f481db06ef604fbab5eecf0fbabe86e1e08249"
+    },
+    "commits": [
+      "f1e63b1 (absolute-path and NUL guards: gate 5 prefix, observed module origins; 9 tests)",
+      "4bddf1e (test asserts the refusal reason; closes mutant m49)",
+      "8804009 (docs and evidence; audited: PASS with 2 minor, 2 info)",
+      "4547990 (fixes for the round-4 minors: NUL in manifest paths, non-string observed events; 6 tests)",
+      "a68d35a (docs and evidence after the round-4 fixes; audited: PASS with 1 minor)",
+      "ab3f69e (fix for the round-5 minor: RecursionError on deeply nested JSON at 4 sites; 3 tests)",
+      "this commit (docs and evidence after the round-5 fix)"
+    ],
+    "ci_feasibility": {
+      "workflow": ".github/workflows/ci.yml (the only workflow; identical to origin/main at 157115d)",
+      "triggers": "push to main, pull_request to main, workflow_dispatch (no inputs). PR #53 targets the R7 branch, so no run is triggered by it",
+      "dispatch_target": "workflow_dispatch on ref feature/phase-3h-r8a-runtime-attestation runs that branch's ci.yml at the branch head at dispatch time",
+      "permissions": "workflow contents: read; repository default_workflow_permissions read; can_approve_pull_request_reviews false",
+      "secrets": "repository Actions secrets 0, variables 0, environments 0, Dependabot secrets 0; ci.yml references no secrets",
+      "fork_behaviour": "same-repository branch (not a fork); fork PR approval policy first_time_contributors (not applicable)",
+      "side_effects": "GitHub-hosted runners only: checkout without persisted credentials, setup-python and pip downloads (hash-verified locks), docker build; every job that executes repository code runs in a --network none container with dummy credentials; ruff/mypy run on the runner without importing project code. No production endpoint, no Notion token, no write permission",
+      "run": "NOT RUN in this closure: dispatching is an outward-facing action that needs the user's approval (R8-26)"
+    },
+    "gate5_finding": {
+      "code_path": "scripts/runtime_attestation.py check_gate_report: os.path.realpath(gate 5 executable_prefix_base[2]) compared with runtime_root; called by generate and verify",
+      "trust_boundary": "the gate report is pinned by sha256 in the manifest, whose sha256 a human records outside the session; whoever can forge the report can also forge every gate status, so the relative form adds no capability over a forged report. A genuine report always holds sys.base_prefix, which CPython reports as an absolute path; --export-evidence writes '~/...' forms",
+      "measured_before_fix": "at 157115d code: relative, './', empty string and the exported '~/' form each passed generation from a chosen cwd (4 x 'DID NOT RAISE'); a NUL byte raised ValueError (lstat: embedded null character) instead of FAIL. The same ValueError for an observed module origin containing NUL (startup_observation.module_problems via ra.synced)",
+      "impact": "info: no bypass for genuine gate reports; result depended on the verifier's cwd; crash instead of a clean FAIL (not a PASS)",
+      "fix": "f1e63b1: the prefix and every observed file origin must be absolute and free of NUL; '..' and symlinks in an absolute prefix are still compared resolved, as the gate does",
+      "contract_impact": "none: existing provenance FAIL and startup_observation FAIL paths; no Error/Mutation Contract change; R7 tests unchanged"
+    },
+    "static_analysis": {
+      "ci_scope": "mypy src and mypy tools/generation_workspace/generation_workspace only (ci.yml, ci/static_guard.py); scripts/ and tests/ unchecked",
+      "measured": "mypy 1.19.1 per file with the pyproject configuration (cache outside the repository): runtime_attestation.py 19, startup_observation.py 6, derive_runtime_lock.py 1, setup_production_venv.py 0; R7 baseline 4c8eeec: cutover_readiness.py 1, lock_dependencies.py 2 (same counts at 4bddf1e); re-measured at 4547990: runtime_attestation.py 19, startup_observation.py 6 (unchanged)",
+      "classification": "all 26 false positives: 17 dynamic sibling loading (valid-type/attr-defined), 6 None narrowing mypy does not follow (guarded earlier), 2 dict-literal inference, 1 tomllib fallback",
+      "not_changed": "type-check configuration and CI unchanged; bringing scripts into CI needs TYPE_CHECKING imports and annotations in 4 files plus a CI change (separate approval, R8-13)"
+    },
+    "regression_f1e63b1": {
+      "conditions": "clean clone without .env, env -i, no bytecode writes",
+      "python_3_14": "2340 passed, 2 skipped",
+      "python_3_9": "2334 passed, 8 skipped",
+      "r7_tests": "260 passed",
+      "r8_tests": "223 passed",
+      "generation_workspace": "261 passed",
+      "ruff": "clean",
+      "mypy_src": "clean (43 source files)"
+    },
+    "regression_4bddf1e": {
+      "conditions": "clean clone without .env, env -i, no bytecode writes",
+      "started": "2026-11-29T08:15:20Z",
+      "finished": "2026-11-29T08:18:18Z",
+      "python_3_14": "2340 passed, 2 skipped",
+      "python_3_9": "2334 passed, 8 skipped",
+      "r7_tests": "260 passed",
+      "r8_tests": "223 passed",
+      "generation_workspace": "261 passed",
+      "ruff": "clean",
+      "mypy_src": "clean (43 source files)",
+      "known_timing_test": "did not fail in these runs; the earlier 58c05f0 failure stays recorded",
+      "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
+    },
+    "mutation": "55 mutants (the 50 of run 4, the gate-5 mutant re-targeted to the changed line, plus 5 for the new guards). At f1e63b1: 54 killed, 1 survived (m49: dropping only the absolute-path half of the origin guard; a relative origin still failed through the allowed-root check, so the guard itself was untested). 4bddf1e asserts the refusal reason; at 4bddf1e: 55 of 55 killed. At 4547990: 57 mutants (the 55 plus one per round-4 guard), 57 of 57 killed. At ab3f69e: 61 mutants (the 57 plus one per RecursionError site), 61 of 61 killed",
+    "preservation": "runtime 2278 c6256d404839bb5d, .venv-py314-r5 5409 8a1764c25fb0ec6a, .venv 3607 dc3867a1f022513a before the regressions and after each of the four (f1e63b1, 4bddf1e, 4547990, ab3f69e): identical to the 2026-11-18 reference",
+    "r8b_readiness_read_only": {
+      "locations": "planned clone, work directory and production venv under ~/.local/share/mtg-notion-manager: location_problems = [] for each (synced-folder detection is name-based, R8-19); none of them exists yet",
+      "gate_runtime": "exists; not synced",
+      "sandbox_exec": "/usr/bin/sandbox-exec present (macOS 26.3.1); sandbox integration tests with the development interpreter PASS; not used with the production interpreter",
+      "approved_commit_constraint": "must contain f1e63b1, 4547990 and ab3f69e",
+      "open": "CI of the R8a head (R8-26), approved commit, manifest hash location (A-R8b-6), provenance acceptance (H2), A-R8b-1..8"
+    },
+    "governance_exceptions": [
+      "one stray regress.sh invocation without its second argument aborted at argument parsing (set -u) before creating anything",
+      "a temporary pathspec-limited git stash of the two scripts (to run the new tests without the fix) was popped right away; .claude/settings.json was not included (diff sha256 unchanged) and the stash list is empty"
+    ],
+    "writes": {
+      "repository": "7 commits on the R8a branch",
+      "notion": 0,
+      "production_secrets_used": 0
+    },
+    "regression_4547990": {
+      "conditions": "clean clone without .env, env -i, no bytecode writes",
+      "started": "2026-11-29T12:06:23Z",
+      "finished": "2026-11-29T12:09:33Z",
+      "python_3_14": "2346 passed, 2 skipped",
+      "python_3_9": "2340 passed, 8 skipped",
+      "r7_tests": "260 passed",
+      "r8_tests": "229 passed",
+      "generation_workspace": "261 passed",
+      "ruff": "clean",
+      "mypy_src": "clean (43 source files)",
+      "known_timing_test": "did not fail in these runs; the earlier 58c05f0 failure stays recorded",
+      "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
+    },
+    "approved_commit_constraint_note": "the R8b approved commit must contain f1e63b1, 4547990 and ab3f69e (superseded 2026-12-31: also 48506ab and a5014e1)",
+    "regression_ab3f69e": {
+      "conditions": "clean clone without .env, env -i, no bytecode writes",
+      "started": "2026-11-29T12:31:11Z",
+      "finished": "2026-11-29T12:34:01Z",
+      "python_3_14": "2349 passed, 2 skipped",
+      "python_3_9": "2343 passed, 8 skipped",
+      "r7_tests": "260 passed",
+      "r8_tests": "232 passed",
+      "generation_workspace": "261 passed",
+      "ruff": "clean",
+      "mypy_src": "clean (43 source files)",
+      "known_timing_test": "did not fail in these runs; the earlier 58c05f0 failure stays recorded",
+      "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
+    }
+  },
+  "verification_closure_2026_12_31": {
+    "directive": "Phase 3H-R8a Verification Closure & R8b Readiness (re-run; every figure below measured on 2026-12-31)",
+    "status_at_recording": "R8a synthetic verification only; real-runtime attestation NOT performed. G2 UNVERIFIED, G7 FAIL, G10 BLOCKED; R7 = BLOCKED / NOT_READY. MERGE NOT AUTHORIZED; PRODUCTION CUTOVER NOT AUTHORIZED",
+    "code_commit": "a5014e1 (first 48506ab)",
+    "regression_48506ab": {
+      "conditions": "clean clone without .env, env -i, no bytecode writes; mtg_notion_manager and generation_workspace are imported through the development venvs' editable installs, i.e. from the checkout at the same commit",
+      "started": "2026-12-31T10:51:09Z",
+      "finished": "2026-12-31T10:52:51Z",
+      "python_3_14": "2361 passed, 2 skipped",
+      "python_3_9": "2355 passed, 8 skipped",
+      "r7_tests": "260 passed",
+      "r8_tests": "244 passed",
+      "generation_workspace": "261 passed",
+      "ruff": "clean",
+      "mypy_src": "clean (43 source files)",
+      "mypy_generation_workspace": "clean (14 source files)",
+      "static_guard": "exit 0",
+      "known_timing_test": "did not fail in these runs; earlier failures stay recorded",
+      "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
+    },
+    "mutation": "a new set of 17 mutants at 68223c5 (not the earlier 61, whose list was not kept): 16 killed, 1 survived (dropping the 'every gate PASS' check: its tests failed for the missing gate 5 evidence instead, so they did not test it). Tests corrected in 48506ab; at 48506ab 19 of 19 killed (13 of the 17, plus 6 for the new code). At a5014e1 21 of 21 killed (the 19 plus one per restored ValueError)",
+    "static_analysis": "mypy 1.19.1 at 48506ab: runtime_attestation.py 19, startup_observation.py 6; at 68223c5: derive_runtime_lock.py 1, setup_production_venv.py 0, cutover_readiness.py 1, lock_dependencies.py 2 (files unchanged since); at a5014e1: runtime_attestation.py 19, startup_observation.py 6",
+    "preservation": "the runtimes directory, .venv-py314-r5 and .venv identical before and after (snapshot digests are not comparable with the 2026-11 ones: another script)",
+    "ci": "NOT RUN: push and workflow_dispatch need the user's approval (R8-26)",
+    "writes": {
+      "notion": 0,
+      "production_secrets_used": 0
+    },
+    "regression_a5014e1": {
+      "conditions": "clean clone without .env, env -i, no bytecode writes; mtg_notion_manager and generation_workspace are imported through the development venvs' editable installs, i.e. from the checkout at the same commit",
+      "started": "2026-12-31T11:09:20Z",
+      "finished": "2026-12-31T11:11:19Z",
+      "python_3_14": "2362 passed, 2 skipped",
+      "python_3_9": "2356 passed, 8 skipped",
+      "r7_tests": "260 passed",
+      "r8_tests": "245 passed",
+      "generation_workspace": "261 passed",
+      "ruff": "clean",
+      "mypy_src": "clean (43 source files)",
+      "mypy_generation_workspace": "clean (14 source files)",
+      "static_guard": "exit 0",
+      "known_timing_test": "did not fail in these runs; earlier failures stay recorded",
+      "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
+    },
+    "approved_commit_constraint": "must contain f1e63b1, 4547990, ab3f69e, 48506ab and a5014e1"
+  },
+  "ci_failure_closure": {
+    "date": "2027-01-01",
+    "ci_run": {
+      "id": 53131492686,
+      "event": "workflow_dispatch",
+      "attempt": 1,
+      "head": "c8ed20cc950e45c4db1fe4c7d40cfce12fcfb14b",
+      "conclusion": "failure",
+      "jobs": {
+        "test": "failure: container suite (Layer B) 1 failed, 2359 passed, 4 skipped; the red checks did not run (skipped after the failure)",
+        "lint": "success",
+        "type-check": "success",
+        "generation-workspace": "success (261 passed)"
+      }
+    },
+    "supersedes": "the 'NOT RUN' CI entries of the earlier closures",
+    "failed_test": "tests/test_r8_runtime_attestation.py::test_deeply_nested_json_fails_without_a_crash[gate_report] (added in ab3f69e)",
+    "cause": "an environment-dependent expectation in the test, not a verifier defect. The report was refused, but as 'gate report is incomplete' instead of the expected 'gate report not readable': on the CI container Python 3.14 parsed all 100000 nesting levels. Its limit follows the C stack size (measured on this Mac, 3.14.10: 47334 levels at 8 MB, 190414 at 32 MB, 380971 at 64 MB; 3.9.6: 993 at every size). The CI container's stack size was not measured",
+    "reproduced": "the old test fails the same way on this Mac with a 64 MB stack",
+    "missed_by": "the local regressions and the independent audits: all ran on this Mac only",
+    "fix": "test only; the verifier is unchanged. Both reasons are accepted; the test now also requires exit code 1, status FAIL, no manifest written, an empty stderr, no other problem reported, and a PASS for the intact report. It runs the 100000-level text and a 500-level one",
+    "mutation": "7 of 7 killed by this test alone: RecursionError escapes, TypeError escapes, unreadable or incomplete report passes, exit 0 on refusal, status not FAIL, intact report refused",
+    "results_of_the_fixing_commit": "regression, independent audit and CI are made at the commit that contains this entry, so they are not recorded in it",
+    "not_authorized": "merge, R8b, production cutover"
+  },
+  "json_depth_limit": {
+    "date": "2027-01-01",
+    "code_commit": "29be7d5",
+    "finding": "ninth independent audit (38aeed1), d-1, minor, not new (same at 157115d): on Python 3.14 json.loads accepts deeper nesting than repr() can print; between the two limits (36000 to 46000 levels reproduced on this Mac at the default 8 MB stack) startup_observation.py raised an uncaught RecursionError while formatting a message. Never a PASS. Python 3.9.6, which the R8b plan uses, was not affected. test_deeply_nested_probe_output_fails_without_a_crash failed for the same reason at a 20 MB stack",
+    "fix": "load_json refuses more than 100 arrays and objects open at the same time, by one scan before json.loads that skips strings and escapes. A scalar has depth 0, [] depth 1. startup_observation.py needed no change",
+    "limit_choice": "the deepest committed real input is a gate report of 12 levels (phase-3h-r6); the 11 committed JSON files below docs/evidence and config (and 25 local, uncommitted ones) parse to the same values as json.loads gives",
+    "checks": {
+      "before_the_fix": "12 of the new or changed tests fail on 3.14.10 and on 3.9",
+      "boundary": "0, 1, 99 and 100 accepted, 101 and 100000 refused, for arrays, objects and both mixed",
+      "stack_sizes": "same result in threads with 1, 8 and 64 MB stacks (a test), and the two R8 test files pass on 3.14.10 at 1, 8, 18, 20, 22 and 64 MB process stacks",
+      "random_input": "10000 valid texts of 95 to 106 levels with brackets, quotes and backslashes in strings: the scan agreed with the real depth every time (5057 accepted, 4943 refused). 60000 random token strings: no exception other than Rejected. Both on 3.14.10 and 3.9.6",
+      "size": "existing size limits unchanged; worst measured scan and parse of a 16 MiB text: 2.3 s",
+      "static_analysis": "mypy 1.19.1: runtime_attestation.py 19, startup_observation.py 6 (unchanged)"
+    },
+    "mutation": "21 of 21 killed by the two R8 test files, each at 8 MB and at 64 MB. They include the two that survived at 64 MB in the ninth audit (RecursionError not caught, unreadable report passes) and the one that survived at both sizes (incomplete report UNVERIFIED instead of FAIL)",
+    "corrections_to_ci_failure_closure": {
+      "mutation": "'7 of 7 killed by this test alone' holds at the default 8 MB stack only. At 64 MB the ninth audit found two survivors: RecursionError not caught, and unreadable report passes",
+      "cause": "the depths given there are the limits of load_json, not of json.loads alone (the ninth audit measured 57877 for json.loads at 8 MB)",
+      "fix": "the test no longer accepts two reasons for the same text: 101 or more levels are always unreadable, and a 100-level list is always incomplete"
+    },
+    "approved_commit_constraint": "must contain f1e63b1, 4547990, ab3f69e, 48506ab, a5014e1 and 29be7d5",
+    "results_of_the_final_commit": "regression, independent audit and CI are made at the commit that contains this entry, so they are not recorded in it",
+    "not_authorized": "merge, R8b, production cutover"
+  }
+}

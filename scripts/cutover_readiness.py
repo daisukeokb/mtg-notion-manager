@@ -497,6 +497,134 @@ def injected_variables(environ: dict[str, str]) -> list[str]:
     return sorted(name for name in environ if name.startswith(FORBIDDEN_PREFIXES))
 
 
+def check_runtime_layout(manifest: dict[str, Any], venv: Path,
+                         names: tuple[str, ...]) -> Check:
+    """The venv's pyvenv.cfg and the runtime's getpath landmarks (read-only). PASS carries the
+    runtime version as its detail. ``names`` are the manifest's trees (R7: runtime, venv, app;
+    R8 schema 3: runtime, venv)."""
+
+    def fail(detail: str) -> Check:
+        return Check("runtime_version", FAIL, detail)
+
+    try:
+        cfg = read_pinned(venv / "pyvenv.cfg", CONFIG_LIMIT, keep=True)
+    except Rejected as exc:
+        return fail(str(exc))
+    try:
+        values = _parse_pyvenv_cfg(cfg.data.decode("utf-8"))
+    except UnicodeDecodeError:
+        return fail("pyvenv.cfg is not UTF-8")
+    except Rejected as exc:
+        return fail(str(exc))
+    version = values.get("version_info") or values.get("version")
+    if version not in KNOWN_VERSIONS or version != manifest["python_version"]:
+        return fail(f"unknown runtime version: {version}")
+    if values.get("include-system-site-packages", "false").lower() != "false":
+        return fail("the venv includes the system site-packages")
+    # getpath finds the stdlib from `home`: it must be the verified runtime's bin directory,
+    # holding that runtime's interpreter, or the stdlib would load from an unchecked place.
+    unknown_keys = sorted(set(values) - PYVENV_KEYS)
+    if unknown_keys:
+        return fail(f"unexpected pyvenv.cfg keys: {unknown_keys}")
+    major_minor = ".".join(version.split(".")[:2])
+    runtime_bin = os.path.normpath(os.path.join(manifest["runtime_root"], "bin"))
+    base_python = f"bin/python{major_minor}"
+    # Exact strings: getpath uses home as written and walks up from it lexically, so
+    # "/tmp/../<runtime>/bin" would search /tmp although it normalizes to the runtime's bin.
+    if os.path.realpath(manifest["runtime_root"]) != manifest["runtime_root"]:
+        return fail("runtime_root is reached through a symlink")
+    if values.get("home") != runtime_bin:
+        return fail("pyvenv.cfg home is not the verified runtime's bin")
+    if "executable" in values and values["executable"] != \
+            os.path.join(runtime_bin, f"python{major_minor}"):
+        return fail("pyvenv.cfg executable is not the verified runtime's")
+    if manifest["interpreter"]["path"] != base_python:
+        return fail(f"the interpreter must be {base_python} of the venv")
+    runtime_tree = manifest["trees"]["runtime"]
+    # ._pth files replace sys.path entirely (checked by getpath before home and venv);
+    # a second pyvenv.cfg next to the interpreter is read by site.venv() first.
+    replacing = sorted(f"{name}:{k}" for name in names for k in manifest["trees"][name]
+                       if fold(k).endswith("._pth")) + \
+        [f"venv:{k}" for k in manifest["trees"]["venv"] if fold(k) == "bin/pyvenv.cfg"]
+    if replacing:
+        return fail(f"sys.path replacing files: {replacing}")
+    if not _SHA256.fullmatch(runtime_tree.get(base_python, "")):
+        return fail(f"the runtime inventory has no {base_python}")
+    # getpath searches upward from the interpreter's directory for the stdlib landmark
+    # lib/pythonX.Y/os.py (prefix) and lib/pythonX.Y/lib-dynload (exec_prefix); a build
+    # directory is detected by bin/pybuilddir.txt. The landmarks must be exactly the runtime
+    # root's, and nothing in bin may be an earlier match.
+    landmark = f"lib/python{major_minor}/os.py"
+    if not _SHA256.fullmatch(runtime_tree.get(landmark, "")):
+        return fail(f"the runtime inventory has no {landmark}")
+    shadowing = sorted(k for k in runtime_tree
+                       if fold(k).startswith(("bin/lib/", "bin/modules/"))
+                       or fold(k) in ("bin/pybuilddir.txt", "bin/os.py", "bin/os.pyc"))
+    if shadowing:
+        return fail(f"stdlib landmarks under bin: {shadowing}")
+    spelled = [problem for name in names
+               for problem in name_problems(name, manifest["trees"][name], major_minor)]
+    if spelled:
+        return fail("; ".join(spelled[:20]))
+    return Check("runtime_version", PASS, version)
+
+
+def check_startup_paths(runtime: Path, venv: Path, roots: list[Path],
+                        major_minor: str) -> tuple[list[Check], list[Path]]:
+    """The planned sys.path directories (stdlib, lib-dynload, site-packages and the path lines
+    of every .pth; site.py processes .pth files only in site directories): no zip, no .pth
+    import line, every path inside the trees, every directory real, no startup hook. Returns
+    the checks (the last one is the first non-PASS, if any) and the directories."""
+    checks: list[Check] = []
+    stdlib = runtime / "lib" / f"python{major_minor}"
+    zipped = runtime / "lib" / f"python{major_minor.replace('.', '')}.zip"
+    if os.path.lexists(zipped):
+        return [Check("startup_hooks", FAIL, f"a zip on sys.path is not inspected: {zipped}")], []
+    sites = site_packages(venv) + site_packages(runtime)
+    directories = [stdlib, stdlib / "lib-dynload", *sites]
+    problems: list[str] = []
+    pth_count = 0
+    for site in sites:
+        for entry in sorted(os.listdir(site)):
+            if not fold(entry).endswith(".pth"):
+                continue
+            pth_count += 1
+            try:
+                data = read_pinned(site / entry, CONFIG_LIMIT, keep=True).data
+            except Rejected as exc:
+                problems.append(str(exc))
+                continue
+            if executable_pth_lines(data):
+                # An import line runs before sitecustomize and can install import hooks that
+                # load code from anywhere: none is accepted (the 3.14 venv has none).
+                problems.append(f"{entry}: executable (import) lines are not accepted")
+            for path in pth_paths(site, data):
+                if not any(_inside(path, root) for root in roots):
+                    problems.append(f"{entry}: path outside the verified trees: {path}")
+                elif not path.is_dir():
+                    problems.append(f"{entry}: path is not an existing directory: {path}")
+                else:
+                    directories.append(path)
+    if problems:
+        return [Check("pth_files", FAIL, "; ".join(problems))], directories
+    checks.append(Check("pth_files", PASS,
+                        f"{pth_count} .pth files (pinned by the inventory), no executable line"))
+    # The stdlib and lib-dynload must exist (getpath would otherwise search above the
+    # runtime root); every directory must be real and inside a tree.
+    linked = [str(d) for d in directories if not real_directory_in(d, roots)]
+    if linked:
+        checks.append(Check("startup_hooks", FAIL, f"sys.path directories missing, reached "
+                                                   f"through a symlink or outside the trees: "
+                                                   f"{linked}"))
+        return checks, directories
+    hooks = startup_hooks(directories)
+    if hooks:
+        checks.append(Check("startup_hooks", FAIL, f"unexpected startup hook: {hooks}"))
+        return checks, directories
+    checks.append(Check("startup_hooks", PASS, f"none in {len(directories)} sys.path directories"))
+    return checks, directories
+
+
 def verify_bootstrap(manifest_path: Path, expected_manifest_sha256: str | None,
                      requested_python: str, environ: dict[str, str],
                      evidence_root: Path = REPO_ROOT) -> BootstrapResult:
@@ -543,67 +671,11 @@ def verify_bootstrap(manifest_path: Path, expected_manifest_sha256: str | None,
         return stop("interpreter_integrity", FAIL, "executable hash mismatch")
     checks.append(Check("interpreter_integrity", PASS, interpreter.sha256))
 
-    try:
-        cfg = read_pinned(venv / "pyvenv.cfg", CONFIG_LIMIT, keep=True)
-    except Rejected as exc:
-        return stop("runtime_version", FAIL, str(exc))
-    try:
-        values = _parse_pyvenv_cfg(cfg.data.decode("utf-8"))
-    except UnicodeDecodeError:
-        return stop("runtime_version", FAIL, "pyvenv.cfg is not UTF-8")
-    except Rejected as exc:
-        return stop("runtime_version", FAIL, str(exc))
-    version = values.get("version_info") or values.get("version")
-    if version not in KNOWN_VERSIONS or version != manifest["python_version"]:
-        return stop("runtime_version", FAIL, f"unknown runtime version: {version}")
-    if values.get("include-system-site-packages", "false").lower() != "false":
-        return stop("runtime_version", FAIL, "the venv includes the system site-packages")
-    # getpath finds the stdlib from `home`: it must be the verified runtime's bin directory,
-    # holding that runtime's interpreter, or the stdlib would load from an unchecked place.
-    unknown_keys = sorted(set(values) - PYVENV_KEYS)
-    if unknown_keys:
-        return stop("runtime_version", FAIL, f"unexpected pyvenv.cfg keys: {unknown_keys}")
-    major_minor = ".".join(version.split(".")[:2])
-    runtime_bin = os.path.normpath(os.path.join(manifest["runtime_root"], "bin"))
-    base_python = f"bin/python{major_minor}"
-    # Exact strings: getpath uses home as written and walks up from it lexically, so
-    # "/tmp/../<runtime>/bin" would search /tmp although it normalizes to the runtime's bin.
-    if os.path.realpath(manifest["runtime_root"]) != manifest["runtime_root"]:
-        return stop("runtime_version", FAIL, "runtime_root is reached through a symlink")
-    if values.get("home") != runtime_bin:
-        return stop("runtime_version", FAIL, "pyvenv.cfg home is not the verified runtime's bin")
-    if "executable" in values and values["executable"] != \
-            os.path.join(runtime_bin, f"python{major_minor}"):
-        return stop("runtime_version", FAIL, "pyvenv.cfg executable is not the verified runtime's")
-    if manifest["interpreter"]["path"] != base_python:
-        return stop("runtime_version", FAIL, f"the interpreter must be {base_python} of the venv")
-    runtime_tree = manifest["trees"]["runtime"]
-    # ._pth files replace sys.path entirely (checked by getpath before home and venv);
-    # a second pyvenv.cfg next to the interpreter is read by site.venv() first.
-    replacing = sorted(f"{name}:{k}" for name in TREES for k in manifest["trees"][name]
-                       if fold(k).endswith("._pth")) + \
-        [f"venv:{k}" for k in manifest["trees"]["venv"] if fold(k) == "bin/pyvenv.cfg"]
-    if replacing:
-        return stop("runtime_version", FAIL, f"sys.path replacing files: {replacing}")
-    if not _SHA256.fullmatch(runtime_tree.get(base_python, "")):
-        return stop("runtime_version", FAIL, f"the runtime inventory has no {base_python}")
-    # getpath searches upward from the interpreter's directory for the stdlib landmark
-    # lib/pythonX.Y/os.py (prefix) and lib/pythonX.Y/lib-dynload (exec_prefix); a build
-    # directory is detected by bin/pybuilddir.txt. The landmarks must be exactly the runtime
-    # root's, and nothing in bin may be an earlier match.
-    landmark = f"lib/python{major_minor}/os.py"
-    if not _SHA256.fullmatch(runtime_tree.get(landmark, "")):
-        return stop("runtime_version", FAIL, f"the runtime inventory has no {landmark}")
-    shadowing = sorted(k for k in runtime_tree
-                       if fold(k).startswith(("bin/lib/", "bin/modules/"))
-                       or fold(k) in ("bin/pybuilddir.txt", "bin/os.py", "bin/os.pyc"))
-    if shadowing:
-        return stop("runtime_version", FAIL, f"stdlib landmarks under bin: {shadowing}")
-    spelled = [problem for name in TREES
-               for problem in name_problems(name, manifest["trees"][name], major_minor)]
-    if spelled:
-        return stop("runtime_version", FAIL, "; ".join(spelled[:20]))
-    checks.append(Check("runtime_version", PASS, version))
+    layout = check_runtime_layout(manifest, venv, TREES)
+    if layout.status != PASS:
+        return stop(layout.name, layout.status, layout.detail)
+    checks.append(layout)
+    major_minor = ".".join(layout.detail.split(".")[:2])
 
     walked: dict[str, Tree] = {}
     problems: list[str] = []
@@ -619,51 +691,10 @@ def verify_bootstrap(manifest_path: Path, expected_manifest_sha256: str | None,
     checks.append(Check("tree_inventory", PASS, ", ".join(
         f"{name} {len(walked[name].entries)} entries" for name in TREES)))
 
-    # The directories on the planned sys.path: stdlib, lib-dynload, site-packages, and the
-    # path lines of every .pth (site.py processes .pth files only in site directories).
-    stdlib = runtime / "lib" / f"python{major_minor}"
-    zipped = runtime / "lib" / f"python{major_minor.replace('.', '')}.zip"
-    if os.path.lexists(zipped):
-        return stop("startup_hooks", FAIL, f"a zip on sys.path is not inspected: {zipped}")
-    sites = site_packages(venv) + site_packages(runtime)
-    directories = [stdlib, stdlib / "lib-dynload", *sites]
-    pth_count = 0
-    for site in sites:
-        for entry in sorted(os.listdir(site)):
-            if not fold(entry).endswith(".pth"):
-                continue
-            pth_count += 1
-            try:
-                data = read_pinned(site / entry, CONFIG_LIMIT, keep=True).data
-            except Rejected as exc:
-                problems.append(str(exc))
-                continue
-            if executable_pth_lines(data):
-                # An import line runs before sitecustomize and can install import hooks that
-                # load code from anywhere: none is accepted (the 3.14 venv has none).
-                problems.append(f"{entry}: executable (import) lines are not accepted")
-            for path in pth_paths(site, data):
-                if not any(_inside(path, root) for root in roots.values()):
-                    problems.append(f"{entry}: path outside the verified trees: {path}")
-                elif not path.is_dir():
-                    problems.append(f"{entry}: path is not an existing directory: {path}")
-                else:
-                    directories.append(path)
-    if problems:
-        return stop("pth_files", FAIL, "; ".join(problems))
-    checks.append(Check("pth_files", PASS,
-                        f"{pth_count} .pth files (pinned by the inventory), no executable line"))
-    tree_roots = list(roots.values())
-    # The stdlib and lib-dynload must exist (getpath would otherwise search above the
-    # runtime root); every directory must be real and inside a tree.
-    linked = [str(d) for d in directories if not real_directory_in(d, tree_roots)]
-    if linked:
-        return stop("startup_hooks", FAIL, f"sys.path directories missing, reached through a "
-                                           f"symlink or outside the trees: {linked}")
-    hooks = startup_hooks(directories)
-    if hooks:
-        return stop("startup_hooks", FAIL, f"unexpected startup hook: {hooks}")
-    checks.append(Check("startup_hooks", PASS, f"none in {len(directories)} sys.path directories"))
+    path_checks, _ = check_startup_paths(runtime, venv, list(roots.values()), major_minor)
+    checks.extend(path_checks)
+    if path_checks[-1].status != PASS:
+        return BootstrapResult(overall(checks), checks)
 
     injected = injected_variables(environ)
     if injected:

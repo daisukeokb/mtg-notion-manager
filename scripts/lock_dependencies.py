@@ -139,9 +139,10 @@ def resolve(specs: list[str], constraints: list[str], workdir: Path) -> list[dic
     return json.loads(report.read_text(encoding="utf-8"))["install"]
 
 
-def _applies(requirement: Requirement, extra: str) -> bool:
+def _applies(requirement: Requirement, extra: str,
+             environment: dict[str, str] | None = None) -> bool:
     return requirement.marker is None or requirement.marker.evaluate(
-        {**TARGET_ENVIRONMENT, "extra": extra}
+        {**(TARGET_ENVIRONMENT if environment is None else environment), "extra": extra}
     )
 
 
@@ -153,8 +154,10 @@ class TargetMismatch(ValueError):
         self.requirement = requirement
 
 
-def target_closure(specs: list[str], items: list[dict]) -> list[dict]:
-    """The resolved distributions the CI target needs, with its markers.
+def target_closure(specs: list[str], items: list[dict],
+                   environment: dict[str, str] | None = None) -> list[dict]:
+    """The resolved distributions the CI target needs, with its markers (or the markers of
+    `environment`, e.g. the production target of scripts/derive_runtime_lock.py).
 
     Raises TargetMismatch when the target needs a distribution (or version)
     that the resolution does not contain.
@@ -164,7 +167,7 @@ def target_closure(specs: list[str], items: list[dict]) -> list[dict]:
     pending = [(Requirement(spec), "") for spec in specs]
     while pending:
         requirement, extra = pending.pop()
-        if not _applies(requirement, extra):
+        if not _applies(requirement, extra, environment):
             continue
         name = canonicalize_name(requirement.name)
         if name not in by_name:
