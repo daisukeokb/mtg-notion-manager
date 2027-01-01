@@ -424,5 +424,30 @@
       "not_run_locally": "Layer B container tests and red checks (no Docker on the host)"
     },
     "approved_commit_constraint": "must contain f1e63b1, 4547990, ab3f69e, 48506ab and a5014e1"
+  },
+  "ci_failure_closure": {
+    "date": "2027-01-01",
+    "ci_run": {
+      "id": 53131492686,
+      "event": "workflow_dispatch",
+      "attempt": 1,
+      "head": "c8ed20cc950e45c4db1fe4c7d40cfce12fcfb14b",
+      "conclusion": "failure",
+      "jobs": {
+        "test": "failure: container suite (Layer B) 1 failed, 2359 passed, 4 skipped; the red checks did not run (skipped after the failure)",
+        "lint": "success",
+        "type-check": "success",
+        "generation-workspace": "success (261 passed)"
+      }
+    },
+    "supersedes": "the 'NOT RUN' CI entries of the earlier closures",
+    "failed_test": "tests/test_r8_runtime_attestation.py::test_deeply_nested_json_fails_without_a_crash[gate_report] (added in ab3f69e)",
+    "cause": "an environment-dependent expectation in the test, not a verifier defect. The report was refused, but as 'gate report is incomplete' instead of the expected 'gate report not readable': on the CI container Python 3.14 parsed all 100000 nesting levels. Its limit follows the C stack size (measured on this Mac, 3.14.10: 47334 levels at 8 MB, 190414 at 32 MB, 380971 at 64 MB; 3.9.6: 993 at every size). The CI container's stack size was not measured",
+    "reproduced": "the old test fails the same way on this Mac with a 64 MB stack",
+    "missed_by": "the local regressions and the independent audits: all ran on this Mac only",
+    "fix": "test only; the verifier is unchanged. Both reasons are accepted; the test now also requires exit code 1, status FAIL, no manifest written, an empty stderr, no other problem reported, and a PASS for the intact report. It runs the 100000-level text and a 500-level one",
+    "mutation": "7 of 7 killed by this test alone: RecursionError escapes, TypeError escapes, unreadable or incomplete report passes, exit 0 on refusal, status not FAIL, intact report refused",
+    "results_of_the_fixing_commit": "regression, independent audit and CI are made at the commit that contains this entry, so they are not recorded in it",
+    "not_authorized": "merge, R8b, production cutover"
   }
 }

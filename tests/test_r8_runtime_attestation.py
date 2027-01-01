@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import struct
 import sys
 import zipfile
@@ -383,12 +384,13 @@ def test_gate_report_changed_after_generation_fails(world: World) -> None:
     assert status(world.verify(digest), "provenance") == "FAIL"
 
 
-#: JSON nested deeper than the parser's recursion limit (fifth audit, minor M-1).
+#: JSON nested deeper than the recursion limit of most hosts' parsers (fifth audit, minor M-1).
 DEEP_JSON = "[" * 100000 + "]" * 100000
 
 
 @pytest.mark.parametrize("where", ["manifest", "gate_report"])
-def test_deeply_nested_json_fails_without_a_crash(world: World, where: str) -> None:
+def test_deeply_nested_json_fails_without_a_crash(
+        world: World, where: str, capsys: pytest.CaptureFixture[str]) -> None:
     # json.loads raises RecursionError (not a ValueError) on deeply nested input: it used to
     # escape as a traceback instead of FAIL.
     if where == "manifest":
@@ -396,10 +398,23 @@ def test_deeply_nested_json_fails_without_a_crash(world: World, where: str) -> N
         digest = hashlib.sha256(world.manifest_path.read_bytes()).hexdigest()
         assert status(world.verify(digest), "manifest_schema") == "FAIL"
         return
-    world.report.unlink()
-    world.report.write_text(DEEP_JSON)
-    with pytest.raises(cr.Rejected, match="gate report not readable"):
-        world.generate()
+    assert status(world.verify(world.approve()), "provenance") == "PASS"  # the intact report
+    # Python 3.14's nesting limit follows the C stack size: the same text may parse on another
+    # host (CI run 53131492686). It is then refused for its content; either way it is refused.
+    out = world.tmp / "refused.json"
+    for text in (DEEP_JSON, "[" * 500 + "]" * 500):
+        world.report.unlink()
+        world.report.write_text(text)
+        capsys.readouterr()
+        code = ra.main(["generate", "--runtime", str(world.runtime), "--venv", str(world.venv),
+                        "--wheel", str(world.wheel), "--source-listing", str(world.listing),
+                        "--gate-report", str(world.report), "--out", str(out),
+                        "--source-commit", COMMIT, "--lock", str(world.lock)])
+        captured = capsys.readouterr()
+        result = json.loads(captured.out)
+        assert (code, result["status"], captured.err, out.exists()) == (1, "FAIL", "", False)
+        assert re.fullmatch("refusing to generate a manifest: provenance: gate report "
+                            "(not readable|is incomplete): [^;]+", result["detail"])
 
 
 @pytest.mark.parametrize("text", [
