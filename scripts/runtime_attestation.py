@@ -322,12 +322,38 @@ def pinned_pip_version() -> str:
 # --- editable installs, .pth files, compiled caches --------------------------------------
 
 
+#: Arrays and objects open at the same time; a scalar has depth 0, ``[]`` depth 1. The deepest
+#: real input so far is a gate report (12).
+MAX_JSON_DEPTH = 100
+_JSON_TOKEN = re.compile(r'\\.|["\[\]{}]', re.DOTALL)
+
+
+def json_too_deep(text: str) -> bool:
+    """Scanned before parsing: the parser's own limit follows the host's stack size on Python
+    3.14. Exact up to the first syntax error, and the parser stops there."""
+    depth, in_string = 0, False
+    for match in _JSON_TOKEN.finditer(text):
+        token = match.group()
+        if token == '"':
+            in_string = not in_string
+        elif not in_string and token in ("[", "{"):
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                return True
+        elif not in_string and token in ("]", "}"):
+            depth -= 1
+    return False
+
+
 def load_json(text: bytes | str) -> Any:
     """The one parser for untrusted JSON: Rejected for anything that is not UTF-8 JSON, is
-    nested too deeply (RecursionError) or holds a lone surrogate (it would raise in a later
+    nested deeper than MAX_JSON_DEPTH or holds a lone surrogate (it would raise in a later
     path lookup or when the result is printed)."""
     try:
-        value = json.loads(text if isinstance(text, str) else text.decode("utf-8"))
+        decoded = text if isinstance(text, str) else text.decode("utf-8")
+        if json_too_deep(decoded):
+            raise Rejected(f"JSON nested deeper than {MAX_JSON_DEPTH} levels")
+        value = json.loads(decoded)
         json.dumps(value, ensure_ascii=False).encode("utf-8")
     except (ValueError, RecursionError) as exc:
         raise Rejected(f"not valid UTF-8 JSON ({type(exc).__name__})") from None

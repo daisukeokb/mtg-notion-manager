@@ -12,9 +12,9 @@ import importlib.util
 import io
 import json
 import os
-import re
 import struct
 import sys
+import threading
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -384,37 +384,110 @@ def test_gate_report_changed_after_generation_fails(world: World) -> None:
     assert status(world.verify(digest), "provenance") == "FAIL"
 
 
-#: JSON nested deeper than the recursion limit of most hosts' parsers (fifth audit, minor M-1).
 DEEP_JSON = "[" * 100000 + "]" * 100000
+TOO_DEEP = "JSON nested deeper than 100 levels"
+
+
+def nested(depth: int, kind: str = "array") -> str:
+    """Valid JSON with exactly ``depth`` arrays / objects open at its deepest point."""
+    opening = {"array": ["["], "object": ['{"k":'], "mixed": ["[", '{"k":']}[kind]
+    levels = [opening[i % len(opening)] for i in range(depth)]
+    return "".join(levels) + "0" + "".join("]" if x == "[" else "}" for x in reversed(levels))
 
 
 @pytest.mark.parametrize("where", ["manifest", "gate_report"])
 def test_deeply_nested_json_fails_without_a_crash(
         world: World, where: str, capsys: pytest.CaptureFixture[str]) -> None:
-    # json.loads raises RecursionError (not a ValueError) on deeply nested input: it used to
-    # escape as a traceback instead of FAIL.
+    # The parser's own limit is a RecursionError and follows the host's stack size on Python
+    # 3.14 (CI run 53131492686): the fixed limit gives every host the same result.
     if where == "manifest":
-        world.manifest_path.write_text(DEEP_JSON)
-        digest = hashlib.sha256(world.manifest_path.read_bytes()).hexdigest()
-        assert status(world.verify(digest), "manifest_schema") == "FAIL"
+        for text in (DEEP_JSON, nested(101, "mixed")):
+            world.manifest_path.write_text(text)
+            digest = hashlib.sha256(world.manifest_path.read_bytes()).hexdigest()
+            result = world.verify(digest)
+            assert status(result, "manifest_schema") == "FAIL" and TOO_DEEP in detail(result)
         return
     assert status(world.verify(world.approve()), "provenance") == "PASS"  # the intact report
-    # Python 3.14's nesting limit follows the C stack size: the same text may parse on another
-    # host (CI run 53131492686). It is then refused for its content; either way it is refused.
     out = world.tmp / "refused.json"
-    for text in (DEEP_JSON, "[" * 500 + "]" * 500):
+    unreadable = f"gate report not readable: {TOO_DEEP}"
+    for text, reason in (
+            (DEEP_JSON, unreadable), (nested(101, "mixed"), unreadable),
+            (nested(100), "gate report is incomplete: list indices must be integers or slices, "
+                          "not str")):  # parsed on every host, refused for its content
         world.report.unlink()
         world.report.write_text(text)
+        check = ra.check_gate_report(
+            {"archive_sha256": cr.VERIFIED_ARCHIVE_SHA256, "gate_report": str(world.report),
+             "gate_report_sha256": hashlib.sha256(text.encode()).hexdigest()},
+            "2027-01-01T00:00:00Z", str(world.runtime))
+        assert (check.status, check.detail) == ("FAIL", reason)
         capsys.readouterr()
         code = ra.main(["generate", "--runtime", str(world.runtime), "--venv", str(world.venv),
                         "--wheel", str(world.wheel), "--source-listing", str(world.listing),
                         "--gate-report", str(world.report), "--out", str(out),
                         "--source-commit", COMMIT, "--lock", str(world.lock)])
         captured = capsys.readouterr()
-        result = json.loads(captured.out)
-        assert (code, result["status"], captured.err, out.exists()) == (1, "FAIL", "", False)
-        assert re.fullmatch("refusing to generate a manifest: provenance: gate report "
-                            "(not readable|is incomplete): [^;]+", result["detail"])
+        assert (code, captured.err, out.exists()) == (1, "", False)
+        assert json.loads(captured.out) == {
+            "status": "FAIL", "detail": f"refusing to generate a manifest: provenance: {reason}"}
+
+
+@pytest.mark.parametrize("kind", ["array", "object", "mixed"])
+def test_json_nesting_limit_is_exact_and_checked_before_parsing(
+        kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    for depth in (0, 1, 99, 100):
+        assert ra.load_json(nested(depth, kind)) == json.loads(nested(depth, kind))
+    siblings = f"[{','.join([nested(99, kind)] * 3)}]"  # depth, not the number of brackets
+    assert ra.load_json(siblings.encode()) == json.loads(siblings)
+    monkeypatch.setattr(ra.json, "loads", lambda text: pytest.fail("parsed before the check"))
+    for text in (nested(101, kind), nested(100000, kind), nested(101, kind).split("0")[0]):
+        with pytest.raises(cr.Rejected, match=f"^{TOO_DEEP}$"):
+            ra.load_json(text)
+
+
+def test_brackets_in_strings_do_not_count_as_nesting() -> None:
+    many = "[{" * 200
+    value = {many: [many, f'"{many}', f"\\{many}", f'\\"{many}', "\\", "é\u2028😀\n" + many]}
+    for ascii_only in (True, False):
+        text = json.dumps(value, ensure_ascii=ascii_only)
+        assert ra.load_json(text) == ra.load_json(text.encode()) == value
+    for closed in ('"\\\\"', '"\\""', '"\\u005b"', '"é"'):  # a closed string hides nothing after it
+        assert ra.load_json(f"[{closed},{nested(99)}]")
+        with pytest.raises(cr.Rejected, match=TOO_DEEP):
+            ra.load_json(f"[{closed},{nested(100)}]")
+
+
+def test_json_nesting_result_does_not_depend_on_the_stack_size() -> None:
+    def outcomes() -> list[str]:
+        result = []
+        for depth in (99, 100, 101, 900, 5000, 40000, 100000, 330000):
+            try:
+                repr(ra.load_json(nested(depth)))  # the observation prints parsed values
+                result.append("accepted")
+            except Exception as exc:
+                result.append(f"{type(exc).__name__}: {exc}")
+        return result
+
+    for size in (1 << 20, 8 << 20, 64 << 20):
+        seen: list[list[str]] = []
+        previous = threading.stack_size(size)
+        try:
+            thread = threading.Thread(target=lambda into=seen: into.append(outcomes()))
+            thread.start()
+        finally:
+            threading.stack_size(previous)
+        thread.join()
+        assert seen == [["accepted"] * 2 + [f"Rejected: {TOO_DEEP}"] * 6], size
+
+
+def test_a_recursion_error_of_the_parser_is_a_rejection(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Within the limit it takes a caller that is itself almost out of stack.
+    def exhausted(text: str) -> Any:
+        raise RecursionError
+
+    monkeypatch.setattr(ra.json, "loads", exhausted)
+    with pytest.raises(cr.Rejected, match="RecursionError"):
+        ra.load_json("[]")
 
 
 @pytest.mark.parametrize("text", [

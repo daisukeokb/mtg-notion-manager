@@ -156,16 +156,19 @@ def test_insufficient_isolation_blocks_the_observation(setup: Setup, probe: dict
     assert len(run.calls) == 1
 
 
-DEEP_JSON = "[" * 100000 + "]" * 100000
-
-
-def test_deeply_nested_probe_output_fails_without_a_crash(setup: Setup) -> None:
-    # Fifth audit, minor M-1: json.loads raises RecursionError, which is not a ValueError.
-    run = setup.runner(startup=so.MARKER + DEEP_JSON + "\n")
-    assert statuses(setup.observe(run))["startup_observation"] == "FAIL"
+@pytest.mark.parametrize("depth", [101, 20000, 40000, 100000, 330000])
+def test_deeply_nested_probe_output_fails_without_a_crash(setup: Setup, depth: int) -> None:
+    # Python 3.14 parses deeper JSON than it can print: between the two limits, which follow
+    # the stack size, the value used to raise RecursionError in the message (ninth audit, d-1).
+    deep = "[" * depth + "]" * depth
+    fields = json.dumps(setup.observation(False, version="DEEP")).replace('"DEEP"', deep)
+    for text in (deep, fields):
+        checks = setup.observe(setup.runner(startup=so.MARKER + text + "\n"))
+        assert statuses(checks)["startup_observation"] == "FAIL"
+        assert checks[-1].detail == "malformed probe output: JSON nested deeper than 100 levels"
 
     def deep_probe(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
-        return subprocess.CompletedProcess(argv, 0, DEEP_JSON, "")
+        return subprocess.CompletedProcess(argv, 0, deep, "")
 
     assert statuses(setup.observe(deep_probe)) == {"isolation": "BLOCKED"}
 
